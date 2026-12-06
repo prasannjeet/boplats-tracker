@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { en } from '@/lib/labels';
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useHouses } from '@/composables/useHouses';
-import { useFilters, filterHouses, sortHouses, type ViewMode } from '@/composables/useFilters';
+import { useFilters, filterHouses, sortHouses, defaultFilters, type GallerySize, type ViewMode } from '@/composables/useFilters';
+import { useCriteria } from '@/composables/useCriteria';
+import HouseGalleryCard from '@/components/HouseGalleryCard.vue';
+import CriterionIcon from '@/components/CriterionIcon.vue';
 import SearchBar from '@/components/SearchBar.vue';
 import QuickFilters from '@/components/QuickFilters.vue';
 import HouseCard from '@/components/HouseCard.vue';
@@ -16,12 +19,15 @@ import { useObjectTypes } from '@/composables/useObjectTypes';
 
 const { houses, freshness, load, loading, error } = useHouses();
 const { objectTypes, load: loadObjectTypes } = useObjectTypes();
-const { filters, update, activeCount } = useFilters();
+const { filters, update, toggleArray, activeCount } = useFilters();
+const { byKey: criteriaByKey } = useCriteria();
 
 const sheetOpen = ref(false);
 const hoverId = ref<number | null>(null);
 const sentinel = ref<HTMLDivElement | null>(null);
-const visibleCount = ref(20);
+// Rendered in batches; 24 fills whole rows at 1, 2, 3, 4 or 6 columns.
+const PAGE = 24;
+const visibleCount = ref(PAGE);
 
 let sentinelObserver: IntersectionObserver | null = null;
 
@@ -30,7 +36,7 @@ onMounted(() => {
   loadObjectTypes();
   sentinelObserver = new IntersectionObserver(
     (entries) => {
-      if (entries[0]?.isIntersecting) visibleCount.value += 20;
+      if (entries[0]?.isIntersecting) visibleCount.value += PAGE;
     },
     { rootMargin: '200px' },
   );
@@ -51,7 +57,18 @@ const filtered = computed(() => {
 });
 
 watch(filtered, () => {
-  visibleCount.value = 20;
+  visibleCount.value = PAGE;
+});
+
+// The observer only reports changes: when a batch of small cards leaves the
+// sentinel still in view, observe it afresh so the next batch is requested.
+watch(visibleCount, async () => {
+  await nextTick();
+  const el = sentinel.value;
+  if (el && sentinelObserver) {
+    sentinelObserver.unobserve(el);
+    sentinelObserver.observe(el);
+  }
 });
 
 const visibleHouses = computed(() => filtered.value.slice(0, visibleCount.value));
@@ -71,18 +88,37 @@ const summaryParts = computed(() => {
 });
 
 const viewModes: Array<{ key: ViewMode; label: string }> = [
+  { key: 'gallery', label: 'Gallery' },
   { key: 'list', label: 'List' },
   { key: 'grid', label: 'Grid' },
   { key: 'split', label: 'Split' },
 ];
+
+const sizes: Array<{ key: GallerySize; label: string; icon: string }> = [
+  { key: 's', label: 'Small thumbnails', icon: 'M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z' },
+  { key: 'm', label: 'Medium thumbnails', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
+  { key: 'l', label: 'Large thumbnails', icon: 'M4 4h16v16H4z' },
+];
+
+// Selected criteria as removable chips; a key the current backend does not
+// describe still shows (by key), so a shared link stays undoable.
+const activeCriteria = computed(() =>
+  filters.value.criteria.map((key) => ({ key, label: criteriaByKey.value.get(key)?.label ?? key })),
+);
 
 const view = computed<ViewMode>(() => filters.value.view);
 const lastFetched = computed(() => formatRelative(freshness.value?.toISOString() ?? null));
 const isSplit = computed(() => view.value === 'split');
 
 function setView(mode: ViewMode) {
-  visibleCount.value = 20;
+  visibleCount.value = PAGE;
   update({ view: mode });
+}
+
+// Empty-state shortcut: every filter off, but view, size and order stay.
+function clearFilters() {
+  const { view, size, sort } = filters.value;
+  update({ ...defaultFilters, view, size, sort });
 }
 
 function setQuery(q: string) {
@@ -109,8 +145,17 @@ function setQuery(q: string) {
 
       <div class="bar">
         <div class="summary">
-          <strong>{{ filtered.length }} listings match</strong>
+          <strong>{{ filtered.length }} {{ filtered.length === 1 ? 'listing matches' : 'listings match' }}</strong>
           <span class="meta">{{ summaryParts }}</span>
+          <ul v-if="activeCriteria.length" class="active-crits" aria-label="Feature filters">
+            <li v-for="c in activeCriteria" :key="c.key">
+              <button type="button" class="crit-chip" :aria-label="`Remove filter: ${c.label}`" @click="toggleArray('criteria', c.key)">
+                <CriterionIcon :name="c.key" />
+                <span>{{ c.label }}</span>
+                <svg class="x" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              </button>
+            </li>
+          </ul>
         </div>
         <div class="bar-right">
           <button
@@ -137,6 +182,20 @@ function setQuery(q: string) {
               {{ mode.label }}
             </button>
           </div>
+          <div v-if="view === 'gallery'" class="size-switch" role="group" aria-label="Thumbnail size">
+            <button
+              v-for="s in sizes"
+              :key="s.key"
+              type="button"
+              :class="{ active: filters.size === s.key }"
+              :aria-pressed="filters.size === s.key"
+              :aria-label="s.label"
+              :title="s.label"
+              @click="update({ size: s.key })"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="s.icon" /></svg>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -144,13 +203,14 @@ function setQuery(q: string) {
       <section v-if="filtered.length === 0 && !loading" class="empty">
         <h3>No listings match these filters.</h3>
         <p>Try widening your range or clearing the active filters.</p>
-        <button
-          type="button"
-          class="btn ghost"
-          @click="update({ q: '', cities: [], rooms: [], areaMin: null, areaMax: null, rentMin: null, rentMax: null, queueMin: null, queueMax: null, deadline: 'all', hasFloorplan: false, minImages: null, hasDescription: false, preset: 'all', types: ['residential'] })"
-        >
+        <button type="button" class="btn ghost" @click="clearFilters">
           Clear filters
         </button>
+      </section>
+
+      <section v-else-if="view === 'gallery'" :class="['gallery-stack', `size-${filters.size}`]">
+        <HouseGalleryCard v-for="h in visibleHouses" :key="h.internalId" :house="h" :size="filters.size" :prefer="filters.criteria" />
+        <div ref="sentinel" class="sentinel" aria-hidden="true" />
       </section>
 
       <section v-else-if="view === 'list'" class="list-stack">
@@ -394,6 +454,106 @@ function setQuery(q: string) {
   gap: 18px;
 }
 
+.gallery-stack {
+  /* Columns come from the container width: about 6 / 4 / 3 per row on a
+     wide desktop; the 50% cap keeps two columns of small and medium cards
+     on a phone, where large ones go full width. */
+  --gallery-gap: 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
+  gap: var(--gallery-gap);
+}
+
+.gallery-stack.size-s {
+  --gallery-gap: 14px;
+  --card-min: min(190px, calc(50% - var(--gallery-gap) / 2));
+}
+
+.gallery-stack.size-m {
+  --card-min: min(280px, calc(50% - var(--gallery-gap) / 2));
+}
+
+.gallery-stack.size-l {
+  --card-min: min(340px, 100%);
+}
+
+.active-crits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.active-crits li {
+  max-width: 100%;
+}
+
+.crit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--white);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.crit-chip:hover {
+  background: var(--ink-soft);
+}
+
+.crit-chip .x {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.75;
+}
+
+.size-switch {
+  display: inline-flex;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+}
+
+.size-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 32px;
+  border-radius: var(--r-pill);
+  background: transparent;
+  border: none;
+  color: var(--ink-soft);
+}
+
+.size-switch button.active {
+  background: var(--ink);
+  color: var(--white);
+}
+
+.size-switch svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
 .grid-stack {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
@@ -461,6 +621,17 @@ function setQuery(q: string) {
   }
   .bar-right {
     justify-content: space-between;
+    gap: 10px;
+  }
+  /* The view switch takes its own full-width row; filters and the size
+     control share the row below it. */
+  .view-switch {
+    order: -1;
+    flex: 1 1 100%;
+  }
+  .view-switch button {
+    flex: 1;
+    padding: 8px 6px;
   }
 }
 </style>

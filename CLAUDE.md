@@ -34,6 +34,10 @@ Descriptions arrive in Swedish. After a successful detail fetch, `DescriptionTra
 
 Vidingehem's labels (type names and descriptions, parking types, floors, apartment features) are Swedish. `LabelTranslationService` runs hourly, collects every distinct label in the database, and translates new ones once with `ClaudeTranslator.translateLabel` into `label_translation` (keyed by SHA-256 of the exact source text). The database keeps the Swedish; the SPA loads `GET /api/labels` (Swedish → English) once and shows English through `en()` in `frontend/src/lib/labels.ts`. Place names, addresses and file names are not translated.
 
+### Criteria tags
+
+24 filterable criteria (`ListingCriterion`: key, label, group apartment/building/area, and the definition the model sees) are served at `GET /api/criteria`. `CriteriaTaggingService` runs hourly on the sync thread and tags every listed home (not parking: it has no description) with Claude from its type, floor, Vidingehem feature list and description. The answer is cached in `criteria_tagging` by SHA-256 of that input, so homes sharing a building description and feature list cost one call, and `house.criteria_input_sha256` makes a listing re-tag only when its input changes. `house.criteria_json` (a JSON array of keys, null until tagged) is served as `criteria` on each house. Descriptions mostly describe the building or area, not the apartment; the feature list is the per-apartment source.
+
 ### Alerts and health
 
 `SyncStallMonitor` runs every 10 minutes on its own scheduler thread and sends one Telegram message per stall when the last complete list snapshot, or the last detail-worker tick, is older than `SYNC_STALL_ALERT_MINUTES`. Coolify's healthcheck probes `/actuator/health` on port 8080.

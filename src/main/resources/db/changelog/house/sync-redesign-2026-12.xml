@@ -57,4 +57,31 @@
             <column name="translated_at" type="TIMESTAMP"/>
         </createTable>
     </changeSet>
+
+    <!-- Criteria Claude ticked per listing (JSON array of ListingCriterion keys) and the input hash they came from. -->
+    <changeSet id="house-add-criteria" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><columnExists tableName="house" columnName="criteria_json"/></not>
+        </preConditions>
+        <addColumn tableName="house">
+            <column name="criteria_json" type="JSON"/>
+            <column name="criteria_input_sha256" type="CHAR(64)"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="criteria-tagging-create-table" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="criteria_tagging"/></not>
+        </preConditions>
+        <createTable tableName="criteria_tagging">
+            <column name="input_sha256" type="CHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="criteria_json" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="model" type="VARCHAR(100)"/>
+            <column name="tagged_at" type="TIMESTAMP"/>
+        </createTable>
+    </changeSet>
 </databaseChangeLog>

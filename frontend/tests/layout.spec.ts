@@ -53,7 +53,45 @@ function house(internalId: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
-const houses = Array.from({ length: 6 }, (_, i) => house(i + 1));
+const criteriaList = [
+  ['balcony', 'Balcony', 'apartment'],
+  ['patio_garden', 'Patio or garden', 'apartment'],
+  ['glazed_balcony', 'Glazed balcony', 'apartment'],
+  ['dishwasher', 'Dishwasher', 'apartment'],
+  ['washing_machine', 'Own washing machine', 'apartment'],
+  ['accessible', 'Lift or step-free', 'apartment'],
+  ['furnished', 'Furnished', 'apartment'],
+  ['internet_included', 'Internet included', 'apartment'],
+  ['electricity_included', 'Electricity included', 'apartment'],
+  ['parking', 'Parking available', 'apartment'],
+  ['new_build', 'New build, 2010 or later', 'building'],
+  ['renovated', 'Renovated', 'building'],
+  ['open_plan', 'Open plan', 'building'],
+  ['smoke_free', 'Smoke-free', 'building'],
+  ['courtyard', 'Shared courtyard or garden', 'building'],
+  ['common_room', 'Common or guest room', 'building'],
+  ['nature', 'Close to nature', 'area'],
+  ['lake', 'Near a lake or beach', 'area'],
+  ['child_friendly', 'Child-friendly', 'area'],
+  ['central', 'Central, shops nearby', 'area'],
+  ['public_transport', 'Good public transport', 'area'],
+  ['near_campus', 'Near the university', 'area'],
+  ['sports', 'Sports and trails nearby', 'area'],
+  ['view', 'Great view', 'area'],
+].map(([key, label, group]) => ({ key, label, group }));
+
+// Tagged, untagged (null), absent and empty criteria all occur in real data.
+const houseCriteria: Array<string[] | null | undefined> = [
+  ['balcony', 'dishwasher', 'courtyard', 'lake', 'central', 'public_transport', 'near_campus'],
+  ['balcony', 'washing_machine', 'new_build', 'nature'],
+  null,
+  [],
+  undefined,
+  ['balcony', 'glazed_balcony', 'electricity_included', 'internet_included', 'smoke_free', 'child_friendly', 'sports', 'view'],
+];
+const houses = houseCriteria.map((criteria, i) =>
+  house(i + 1, criteria === undefined ? {} : { criteria }),
+);
 const endedHouse = house(99, { endDate: isoDays(-3), applicationDeadline: isoDays(-4) });
 const objectTypes = [
   {
@@ -114,6 +152,7 @@ async function stubApi(page: Page, baseURL: string) {
       const found = objectTypes.find((t) => t.typeId === decodeURIComponent(ot[1]));
       return found ? json(found) : json({}, 404);
     }
+    if (path === '/api/criteria') return json(criteriaList);
     if (path === '/api/config') return json({ mapTileUrl: 'https://tiles.invalid/{z}/{x}/{y}.png' });
     return json({}, 404);
   });
@@ -148,7 +187,11 @@ async function horizontalOverflow(page: Page) {
 
 const pages: Array<[string, string]> = [
   ['home', '/'],
-  ['listings split', '/listings'],
+  ['listings gallery (default, medium)', '/listings'],
+  ['listings gallery small', '/listings?size=s'],
+  ['listings gallery large', '/listings?size=l'],
+  ['listings gallery, criteria filter', '/listings?crit=balcony,lake'],
+  ['listings split', '/listings?view=split'],
   ['listings list', '/listings?view=list'],
   ['listings grid', '/listings?view=grid'],
   ['detail', '/listings/1'],
@@ -212,4 +255,58 @@ test('search field survives a soft keyboard opening and closing', async ({ page 
   }));
   expect(after.scroll).toBeLessThanOrEqual(vp.width);
   expect(after.shell, `${testInfo.project.name}: shell height after keyboard close`).toBeGreaterThanOrEqual(vp.height - 1);
+});
+
+test('criteria filter: chips in the sheet narrow the list and show as removable chips', async ({ page }) => {
+  await page.goto('/listings');
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText('6 listings match')).toBeVisible();
+  await page.getByRole('button', { name: 'Open filters' }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByRole('heading', { name: 'Features and surroundings' })).toBeVisible();
+  // Counts are among the listings of the selected types; untagged ones count for nothing.
+  await expect(sheet.getByRole('button', { name: 'Balcony, 3 listings' })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /^Furnished,/ })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Balcony, 3 listings' }).click();
+  await sheet.getByRole('button', { name: 'Near a lake or beach, 1 listing' }).click();
+  await expect(page).toHaveURL(/crit=balcony%2Clake|crit=balcony,lake/);
+  await sheet.getByRole('button', { name: 'Close filters' }).click();
+  await expect(page.getByText('1 listing matches')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove filter: Near a lake or beach' }).click();
+  await expect(page.getByText('3 listings match')).toBeVisible();
+});
+
+test('detail shows grouped highlights, and none for an untagged listing', async ({ page }) => {
+  await page.goto('/listings/1');
+  const panel = page.locator('section.panel', { has: page.getByRole('heading', { name: 'Highlights' }) });
+  await expect(panel.getByRole('heading', { name: 'The area' })).toBeVisible();
+  await expect(panel.getByText('Near the university')).toBeVisible();
+  await page.goto('/listings/3');
+  await expect(page.getByRole('heading', { name: 'Key facts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Highlights' })).toHaveCount(0);
+});
+
+test('without /api/criteria (older backend) the criteria UI hides and nothing breaks', async ({ page }) => {
+  await page.route('**/api/criteria', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/listings/1');
+  await expect(page.getByRole('heading', { name: 'Key facts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Highlights' })).toHaveCount(0);
+  await page.goto('/listings');
+  await page.getByRole('button', { name: 'Open filters' }).click();
+  await expect(page.getByRole('heading', { name: 'Refine search' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Features and surroundings' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('gallery is the default view and its size control is kept in the URL', async ({ page }) => {
+  await page.goto('/listings');
+  await expect(page.getByRole('tab', { name: 'Gallery' })).toHaveAttribute('aria-selected', 'true');
+  const large = page.getByRole('button', { name: 'Large thumbnails' });
+  await large.click();
+  await expect(page).toHaveURL(/size=l/);
+  await expect(large).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('tab', { name: 'List' }).click();
+  await expect(page.getByRole('group', { name: 'Thumbnail size' })).toHaveCount(0);
 });

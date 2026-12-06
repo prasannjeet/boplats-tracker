@@ -66,4 +66,8 @@ export interface House {
   areaPathJson: AreaPathEntry[] | null;
   images: HouseImage[];
   floorplans: HouseFloorplan[];
+
+  // Criterion keys (see /api/criteria) tagged by AI from the features and
+  // description. Null until tagged, absent on an older backend: both mean none.
+  criteria?: string[] | null;
 }

@@ -10,6 +10,8 @@ import type { House } from '@/types/house';
 import HouseMap from '@/components/HouseMap.vue';
 import HouseMiniCard from '@/components/HouseMiniCard.vue';
 import ListingImage from '@/components/ListingImage.vue';
+import CriterionIcon from '@/components/CriterionIcon.vue';
+import { groupCriteria, houseCriteria, useCriteria } from '@/composables/useCriteria';
 import {
   competitionLabel,
   competitionTier,
@@ -162,6 +164,9 @@ const nearby = computed(() => {
     .filter((h) => h.internalId !== id.value && h.city?.toLocaleLowerCase('sv-SE') === city)
     .slice(0, 4);
 });
+
+useCriteria();
+const highlights = computed(() => (house.value ? groupCriteria(houseCriteria(house.value)) : []));
 
 const amenities = computed(() => parseAmenities(house.value?.includedJson).map((a) => en(a)));
 const nrApplications = computed(() => house.value?.nrApplications ?? null);
@@ -367,6 +372,22 @@ function goBack() {
           <span>applicants</span>
         </div>
       </div>
+    </section>
+
+    <section v-if="highlights.length > 0" class="panel">
+      <h2 class="panel-title">Highlights</h2>
+      <div class="highlights">
+        <div v-for="g in highlights" :key="g.group" class="highlight-group">
+          <h3>{{ g.title }}</h3>
+          <ul>
+            <li v-for="c in g.items" :key="c.key">
+              <CriterionIcon :name="c.key" />
+              <span>{{ c.label }}</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <p class="mono">Tagged automatically from each listing's features and description, so check the listing to be sure.</p>
     </section>
 
     <section v-if="amenities.length > 0" class="panel">
@@ -907,6 +928,49 @@ function goBack() {
 .provenance .copy {
   color: var(--muted);
   font-size: 13px;
+}
+
+.highlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 18px 24px;
+}
+
+.highlight-group h3 {
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.highlight-group ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.highlight-group li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.highlight-group li :deep(.criterion-icon) {
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
 }
 
 .amenities {

@@ -6,6 +6,8 @@ import { useHouses } from '@/composables/useHouses';
 import { useObjectTypes } from '@/composables/useObjectTypes';
 import { floorKey, floorOrder, sliderBounds } from '@/lib/derived';
 import RangeSlider from '@/components/RangeSlider.vue';
+import CriterionIcon from '@/components/CriterionIcon.vue';
+import { groupCriteria, useCriteria } from '@/composables/useCriteria';
 
 const props = defineProps<{ open: boolean; matchCount: number }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -59,6 +61,18 @@ const floorChoices = computed(() => {
     if (key && !byKey.has(key)) byKey.set(key, h.floorDisplayName as string);
   }
   return [...byKey].map(([key, label]) => ({ key, label })).sort((a, b) => floorOrder(a.key) - floorOrder(b.key));
+});
+
+// Criteria chips with how many listings of the selected types carry each.
+// A chip nobody carries is left out unless it is selected (so it can be undone).
+const { criteria } = useCriteria();
+const criteriaGroups = computed(() => {
+  const counts = new Map<string, number>();
+  for (const h of typedHouses.value) for (const key of h.criteria ?? []) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const shown = criteria.value
+    .map((c) => ({ ...c, count: counts.get(c.key) ?? 0 }))
+    .filter((c) => c.count > 0 || filters.value.criteria.includes(c.key));
+  return groupCriteria(shown);
 });
 
 const titleId = computed(() => `filter-sheet-title-${Math.random().toString(36).slice(2, 8)}`);
@@ -176,6 +190,29 @@ onBeforeUnmount(() => {
               {{ en(fl.label) }}
             </button>
           </div>
+        </section>
+
+        <section v-if="criteriaGroups.length" class="group" aria-labelledby="criteria-title">
+          <h3 id="criteria-title">Features and surroundings</h3>
+          <div v-for="g in criteriaGroups" :key="g.group" class="crit-group">
+            <h4>{{ g.title }}</h4>
+            <div class="pill-row">
+              <button
+                v-for="c in g.items"
+                :key="c.key"
+                type="button"
+                :class="['pill', 'crit-pill', { active: filters.criteria.includes(c.key) }]"
+                :aria-pressed="filters.criteria.includes(c.key)"
+                :aria-label="`${c.label}, ${c.count} listing${c.count === 1 ? '' : 's'}`"
+                @click="toggleArray('criteria', c.key)"
+              >
+                <CriterionIcon :name="c.key" />
+                {{ c.label }}
+                <span class="count" aria-hidden="true">{{ c.count }}</span>
+              </button>
+            </div>
+          </div>
+          <p class="empty-note">Tagged automatically from each listing's features and description, so check the listing to be sure.</p>
         </section>
 
         <section class="group">
@@ -369,6 +406,36 @@ onBeforeUnmount(() => {
      field's minimum width and push the min/max pair out of the sheet. */
   width: 100%;
   min-width: 0;
+}
+
+.crit-group + .crit-group {
+  margin-top: 14px;
+}
+
+.crit-group h4 {
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.crit-pill {
+  /* A long label wraps inside the chip instead of widening the sheet. */
+  max-width: 100%;
+  text-align: start;
+}
+
+.crit-pill .count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.group .crit-group ~ .empty-note {
+  margin-top: 14px;
 }
 
 .empty-note {

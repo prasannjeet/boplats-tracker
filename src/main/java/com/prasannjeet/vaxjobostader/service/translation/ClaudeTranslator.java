@@ -71,6 +71,11 @@ public class ClaudeTranslator {
         return complete(LABEL_PROMPT, swedish, 1000L);
     }
 
+    /** Any other single-turn task (e.g. criteria tagging). Empty on any failure. */
+    public Optional<String> ask(String system, String input, long maxTokens) {
+        return complete(system, input, maxTokens);
+    }
+
     private Optional<String> complete(String system, String swedish, long maxTokens) {
         if (client == null || swedish == null || swedish.isBlank()) return Optional.empty();
 

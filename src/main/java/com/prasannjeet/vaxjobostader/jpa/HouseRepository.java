@@ -20,6 +20,11 @@ public interface HouseRepository extends JpaRepository<House, Long> {
 
     long countByListedTrue();
 
+    @Modifying
+    @Transactional
+    @Query("UPDATE House h SET h.criteriaJson = :json, h.criteriaInputSha256 = :sha WHERE h.internalId = :internalId")
+    int updateCriteria(@Param("internalId") Long internalId, @Param("json") String json, @Param("sha") String sha);
+
     @Query("SELECT DISTINCT h.rentalObjectType FROM House h WHERE h.rentalObjectType IS NOT NULL")
     List<String> findDistinctRentalObjectTypes();
 

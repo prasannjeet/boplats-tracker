@@ -1,5 +1,7 @@
 package com.prasannjeet.vaxjobostader.jpa;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 import org.hibernate.annotations.DynamicUpdate;
 import jakarta.persistence.*;
@@ -152,6 +154,17 @@ public class House {
     @JsonRawValue
     @Column(name = "included_json", columnDefinition = "json")
     private String includedJson;
+
+    // Criteria keys (see ListingCriterion) Claude ticked for this listing; null until tagged.
+    @JsonRawValue
+    @JsonProperty("criteria")
+    @Column(name = "criteria_json", columnDefinition = "json")
+    private String criteriaJson;
+
+    // SHA-256 of the tagging input the criteria came from; a different input means re-tag.
+    @JsonIgnore
+    @Column(name = "criteria_input_sha256", length = 64)
+    private String criteriaInputSha256;
 
     // Populated by the controller from the house_image / house_floorplan child
     // tables. Not persisted on House itself — keyed by external id, so the

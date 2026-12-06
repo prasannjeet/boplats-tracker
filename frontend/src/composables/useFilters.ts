@@ -4,7 +4,11 @@ import type { House } from '@/types/house';
 import { competitionTier, costPerM2, floorKey, hasFloorplan, imageCount } from '@/lib/derived';
 import { daysUntil } from '@/lib/format';
 
-export type ViewMode = 'list' | 'grid' | 'split';
+export type ViewMode = 'gallery' | 'list' | 'grid' | 'split';
+const VIEW_MODES: readonly ViewMode[] = ['gallery', 'list', 'grid', 'split'];
+// Thumbnail size in the gallery view.
+export type GallerySize = 's' | 'm' | 'l';
+const GALLERY_SIZES: readonly GallerySize[] = ['s', 'm', 'l'];
 export type QuickPreset = 'all' | 'spacious' | 'lowqueue' | 'deadline' | 'floorplan';
 export type SortKey =
   | 'newest'
@@ -24,6 +28,8 @@ export interface Filters {
   cities: string[];
   rooms: number[];
   floors: string[];
+  // Criterion keys (/api/criteria); a listing must have every one.
+  criteria: string[];
   areaMin: number | null;
   areaMax: number | null;
   rentMin: number | null;
@@ -36,6 +42,7 @@ export interface Filters {
   minImages: number | null;
   hasDescription: boolean;
   view: ViewMode;
+  size: GallerySize;
   sort: SortKey;
   preset: QuickPreset;
   types: string[];
@@ -46,6 +53,7 @@ export const defaultFilters: Filters = {
   cities: [],
   rooms: [],
   floors: [],
+  criteria: [],
   areaMin: null,
   areaMax: null,
   rentMin: null,
@@ -57,7 +65,8 @@ export const defaultFilters: Filters = {
   hasFloorplan: false,
   minImages: null,
   hasDescription: false,
-  view: 'split',
+  view: 'gallery',
+  size: 'm',
   sort: 'deadline',
   preset: 'all',
   types: ['residential'],
@@ -88,12 +97,18 @@ function getList(v: unknown): string[] {
   return s.split(',').map((p) => p.trim()).filter(Boolean);
 }
 
+function oneOf<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
+  const s = getString(v, fallback);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+}
+
 function parseFilters(query: Record<string, unknown>): Filters {
   return {
     q: getString(query.q, ''),
     cities: getList(query.cities),
     rooms: getList(query.rooms).map(Number).filter(Number.isFinite),
     floors: getList(query.floors),
+    criteria: getList(query.crit),
     areaMin: getNum(query.areaMin),
     areaMax: getNum(query.areaMax),
     rentMin: getNum(query.rentMin),
@@ -105,7 +120,8 @@ function parseFilters(query: Record<string, unknown>): Filters {
     hasFloorplan: getBool(query.hasFloorplan, defaultFilters.hasFloorplan),
     minImages: getNum(query.minImages),
     hasDescription: getBool(query.hasDescription, defaultFilters.hasDescription),
-    view: (getString(query.view, defaultFilters.view) as ViewMode) ?? defaultFilters.view,
+    view: oneOf(query.view, VIEW_MODES, defaultFilters.view),
+    size: oneOf(query.size, GALLERY_SIZES, defaultFilters.size),
     sort: (getString(query.sort, defaultFilters.sort) as SortKey) ?? defaultFilters.sort,
     preset: (getString(query.preset, defaultFilters.preset) as QuickPreset) ?? defaultFilters.preset,
     types: query.types !== undefined ? getList(query.types) : defaultFilters.types,
@@ -118,6 +134,7 @@ function serializeFilters(f: Filters): LocationQueryRaw {
   if (f.cities.length) out.cities = f.cities.join(',');
   if (f.rooms.length) out.rooms = f.rooms.join(',');
   if (f.floors.length) out.floors = f.floors.join(',');
+  if (f.criteria.length) out.crit = f.criteria.join(',');
   if (f.areaMin != null) out.areaMin = String(f.areaMin);
   if (f.areaMax != null) out.areaMax = String(f.areaMax);
   if (f.rentMin != null) out.rentMin = String(f.rentMin);
@@ -130,6 +147,7 @@ function serializeFilters(f: Filters): LocationQueryRaw {
   if (f.minImages != null) out.minImages = String(f.minImages);
   if (f.hasDescription) out.hasDescription = '1';
   if (f.view !== defaultFilters.view) out.view = f.view;
+  if (f.size !== defaultFilters.size) out.size = f.size;
   if (f.sort !== defaultFilters.sort) out.sort = f.sort;
   if (f.preset !== defaultFilters.preset) out.preset = f.preset;
   const isDefaultTypes = f.types.length === 1 && f.types[0] === 'residential';
@@ -204,6 +222,10 @@ export function filterHouses(houses: House[], f: Filters, now = Date.now()): Hou
     if (f.cities.length && !f.cities.includes(cityKey(h.city))) return false;
     if (f.rooms.length && (h.rooms == null || !f.rooms.includes(h.rooms))) return false;
     if (f.floors.length && !f.floors.includes(floorKey(h) ?? '')) return false;
+    if (f.criteria.length) {
+      const has = h.criteria ?? [];
+      if (!f.criteria.every((c) => has.includes(c))) return false;
+    }
     if (f.areaMin != null && (h.area == null || h.area < f.areaMin)) return false;
     if (f.areaMax != null && (h.area == null || h.area > f.areaMax)) return false;
     if (f.rentMin != null && (h.rent == null || h.rent < f.rentMin)) return false;
@@ -286,11 +308,13 @@ export function useFilters() {
     router.replace({ path: route.path, query: serializeFilters(next), hash: route.hash });
   }
 
+  // Clears every filter but keeps how the results are shown (view and size).
   function reset() {
-    router.replace({ path: route.path, query: {}, hash: route.hash });
+    const { view, size } = filters.value;
+    router.replace({ path: route.path, query: serializeFilters({ ...defaultFilters, view, size }), hash: route.hash });
   }
 
-  function toggleArray<K extends 'cities' | 'rooms' | 'floors'>(key: K, value: Filters[K] extends Array<infer V> ? V : never) {
+  function toggleArray<K extends 'cities' | 'rooms' | 'floors' | 'criteria'>(key: K, value: Filters[K] extends Array<infer V> ? V : never) {
     const current = filters.value[key] as Array<typeof value>;
     const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
     update({ [key]: next } as Partial<Filters>);
@@ -303,6 +327,7 @@ export function useFilters() {
     if (f.cities.length) n++;
     if (f.rooms.length) n++;
     if (f.floors.length) n++;
+    if (f.criteria.length) n++;
     if (f.areaMin != null || f.areaMax != null) n++;
     if (f.rentMin != null || f.rentMax != null) n++;
     if (f.queueMin != null || f.queueMax != null) n++;

@@ -60,7 +60,8 @@ function startOfLocalDay(date: Date): Date {
 export function formatCountdown(iso: string | null | undefined, ref: Date = new Date()): string {
   const d = daysUntil(iso, ref);
   if (d == null) return '–';
-  if (d < 0) return 'Closed';
+  // Still listed by Vidingehem, so still open: the deadline is about to be renewed.
+  if (d < 0) return 'Deadline passed';
   if (d === 0) return 'Today';
   if (d === 1) return '1 day left';
   return `${d} days left`;
