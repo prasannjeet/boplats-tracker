@@ -151,3 +151,38 @@ export function typeSizeRange(ot: Pick<ObjectType, 'minRooms' | 'maxRooms' | 'mi
 export function formatListingCount(count: number): string {
   return count === 1 ? '1 active listing' : `${count.toLocaleString('sv-SE')} active listings`;
 }
+
+// Floor as a short key from Momentum's "Våning N" / "Våning BV" label, for
+// filtering and URLs. KV = basement, sut = lower ground, BV = ground floor.
+export function floorKey(house: Pick<House, 'floorDisplayName'>): string | null {
+  const raw = house.floorDisplayName?.replace(/^våning\s*/i, '').trim().toLowerCase();
+  return raw ? raw : null;
+}
+
+const FLOOR_ORDER: Record<string, number> = { kv: -2, sut: -1, bv: 0 };
+
+export function floorOrder(key: string): number {
+  if (key in FLOOR_ORDER) return FLOOR_ORDER[key];
+  const n = Number(key);
+  return Number.isFinite(n) ? n : 1000;
+}
+
+export interface SliderBounds {
+  min: number;
+  max: number;
+  step: number;
+}
+
+// Slider range from the values present, on a round 1/2/5 step that gives
+// about 100 stops. Null when there is nothing to choose between.
+export function sliderBounds(values: number[]): SliderBounds | null {
+  if (values.length === 0) return null;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  if (hi <= lo) return null;
+  const raw = (hi - lo) / 100;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag;
+  const clean = (n: number) => Number(n.toFixed(10));
+  return { min: clean(Math.floor(lo / step) * step), max: clean(Math.ceil(hi / step) * step), step: clean(step) };
+}

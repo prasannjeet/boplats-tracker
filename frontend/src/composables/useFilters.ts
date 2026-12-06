@@ -1,7 +1,7 @@
 import { computed } from 'vue';
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router';
 import type { House } from '@/types/house';
-import { competitionTier, costPerM2, hasFloorplan, imageCount } from '@/lib/derived';
+import { competitionTier, costPerM2, floorKey, hasFloorplan, imageCount } from '@/lib/derived';
 import { daysUntil } from '@/lib/format';
 
 export type ViewMode = 'list' | 'grid' | 'split';
@@ -23,6 +23,7 @@ export interface Filters {
   q: string;
   cities: string[];
   rooms: number[];
+  floors: string[];
   areaMin: number | null;
   areaMax: number | null;
   rentMin: number | null;
@@ -31,7 +32,6 @@ export interface Filters {
   queueMax: number | null;
   includeUnknownQueue: boolean;
   deadline: DeadlinePreset;
-  hidePassed: boolean;
   hasFloorplan: boolean;
   minImages: number | null;
   hasDescription: boolean;
@@ -45,6 +45,7 @@ export const defaultFilters: Filters = {
   q: '',
   cities: [],
   rooms: [],
+  floors: [],
   areaMin: null,
   areaMax: null,
   rentMin: null,
@@ -53,8 +54,6 @@ export const defaultFilters: Filters = {
   queueMax: null,
   includeUnknownQueue: true,
   deadline: 'all',
-  // Off by default: Momentum's list decides what is open, and deadlines get extended.
-  hidePassed: false,
   hasFloorplan: false,
   minImages: null,
   hasDescription: false,
@@ -94,6 +93,7 @@ function parseFilters(query: Record<string, unknown>): Filters {
     q: getString(query.q, ''),
     cities: getList(query.cities),
     rooms: getList(query.rooms).map(Number).filter(Number.isFinite),
+    floors: getList(query.floors),
     areaMin: getNum(query.areaMin),
     areaMax: getNum(query.areaMax),
     rentMin: getNum(query.rentMin),
@@ -102,7 +102,6 @@ function parseFilters(query: Record<string, unknown>): Filters {
     queueMax: getNum(query.queueMax),
     includeUnknownQueue: getBool(query.includeUnknownQueue, defaultFilters.includeUnknownQueue),
     deadline: (getString(query.deadline, defaultFilters.deadline) as DeadlinePreset) ?? defaultFilters.deadline,
-    hidePassed: getBool(query.hidePassed, defaultFilters.hidePassed),
     hasFloorplan: getBool(query.hasFloorplan, defaultFilters.hasFloorplan),
     minImages: getNum(query.minImages),
     hasDescription: getBool(query.hasDescription, defaultFilters.hasDescription),
@@ -118,6 +117,7 @@ function serializeFilters(f: Filters): LocationQueryRaw {
   if (f.q) out.q = f.q;
   if (f.cities.length) out.cities = f.cities.join(',');
   if (f.rooms.length) out.rooms = f.rooms.join(',');
+  if (f.floors.length) out.floors = f.floors.join(',');
   if (f.areaMin != null) out.areaMin = String(f.areaMin);
   if (f.areaMax != null) out.areaMax = String(f.areaMax);
   if (f.rentMin != null) out.rentMin = String(f.rentMin);
@@ -126,7 +126,6 @@ function serializeFilters(f: Filters): LocationQueryRaw {
   if (f.queueMax != null) out.queueMax = String(f.queueMax);
   if (f.includeUnknownQueue !== defaultFilters.includeUnknownQueue) out.includeUnknownQueue = f.includeUnknownQueue ? '1' : '0';
   if (f.deadline !== defaultFilters.deadline) out.deadline = f.deadline;
-  if (f.hidePassed !== defaultFilters.hidePassed) out.hidePassed = f.hidePassed ? '1' : '0';
   if (f.hasFloorplan) out.hasFloorplan = '1';
   if (f.minImages != null) out.minImages = String(f.minImages);
   if (f.hasDescription) out.hasDescription = '1';
@@ -163,7 +162,7 @@ function applyQuickPreset(f: Filters, h: House, now: number): boolean {
       if (!h.applicationDeadline) return false;
       const days = daysUntil(h.applicationDeadline, new Date(now));
       if (days == null) return false;
-      return days >= 0 && days <= 7;
+      return days <= 7;
     case 'floorplan':
       return hasFloorplan(h);
     default:
@@ -204,6 +203,7 @@ export function filterHouses(houses: House[], f: Filters, now = Date.now()): Hou
     if (!matchesText(h, f.q)) return false;
     if (f.cities.length && !f.cities.includes(cityKey(h.city))) return false;
     if (f.rooms.length && (h.rooms == null || !f.rooms.includes(h.rooms))) return false;
+    if (f.floors.length && !f.floors.includes(floorKey(h) ?? '')) return false;
     if (f.areaMin != null && (h.area == null || h.area < f.areaMin)) return false;
     if (f.areaMax != null && (h.area == null || h.area > f.areaMax)) return false;
     if (f.rentMin != null && (h.rent == null || h.rent < f.rentMin)) return false;
@@ -214,13 +214,11 @@ export function filterHouses(houses: House[], f: Filters, now = Date.now()): Hou
       if (f.queueMin != null && h.queuePoints < f.queueMin) return false;
       if (f.queueMax != null && h.queuePoints > f.queueMax) return false;
     }
-    if (f.hidePassed && h.applicationDeadline) {
-      if ((daysUntil(h.applicationDeadline, new Date(now)) ?? 0) < 0) return false;
-    }
     if (deadlineDays != null && h.applicationDeadline) {
       const days = daysUntil(h.applicationDeadline, new Date(now));
       if (days == null) return false;
-      if (days < 0 || days > deadlineDays) return false;
+      // A passed deadline still counts: the ad is open while Vidingehem lists it.
+      if (days > deadlineDays) return false;
     } else if (deadlineDays != null && !h.applicationDeadline) {
       return false;
     }
@@ -292,7 +290,7 @@ export function useFilters() {
     router.replace({ path: route.path, query: {}, hash: route.hash });
   }
 
-  function toggleArray<K extends 'cities' | 'rooms'>(key: K, value: Filters[K] extends Array<infer V> ? V : never) {
+  function toggleArray<K extends 'cities' | 'rooms' | 'floors'>(key: K, value: Filters[K] extends Array<infer V> ? V : never) {
     const current = filters.value[key] as Array<typeof value>;
     const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value];
     update({ [key]: next } as Partial<Filters>);
@@ -304,12 +302,12 @@ export function useFilters() {
     if (f.q) n++;
     if (f.cities.length) n++;
     if (f.rooms.length) n++;
+    if (f.floors.length) n++;
     if (f.areaMin != null || f.areaMax != null) n++;
     if (f.rentMin != null || f.rentMax != null) n++;
     if (f.queueMin != null || f.queueMax != null) n++;
     if (!f.includeUnknownQueue) n++;
     if (f.deadline !== defaultFilters.deadline) n++;
-    if (f.hidePassed) n++;
     if (f.hasFloorplan) n++;
     if (f.minImages != null) n++;
     if (f.hasDescription) n++;

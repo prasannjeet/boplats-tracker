@@ -39,7 +39,7 @@ public class ClaudeTranslator {
         (a label stays a short label). Keep place names, street names and other proper nouns as written.
         Glossary: BV = bottenvåning (ground floor); sut = suterrängvåning (lower ground floor);
         mån. = months; motorvärmaruttag / mv-uttag = engine heater socket; P-plats = parking space;
-        Fordonsplats = vehicle space; Poängfritt = no queue points needed; i mån av tillgång = subject to availability;
+        Bostad (as a category) = Apartments; Fordonsplats = vehicle space; Poängfritt = no queue points needed; i mån av tillgång = subject to availability;
         Presumtionshyra = presumptive rent (new-build rent).""";
 
     private final AnthropicClient client;

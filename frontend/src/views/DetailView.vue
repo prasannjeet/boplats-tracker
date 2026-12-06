@@ -925,6 +925,10 @@ function goBack() {
   font-size: 13px;
   font-weight: 500;
   color: var(--ink);
+  /* A long feature name wraps inside its chip instead of widening the page. */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 960px) {

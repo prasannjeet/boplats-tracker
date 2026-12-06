@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import { en } from '@/lib/labels';
 import { computed, watch, onBeforeUnmount, onMounted } from 'vue';
-import { defaultFilters, useFilters, type DeadlinePreset, type SortKey } from '@/composables/useFilters';
+import { useFilters, type DeadlinePreset, type SortKey } from '@/composables/useFilters';
 import { useHouses } from '@/composables/useHouses';
 import { useObjectTypes } from '@/composables/useObjectTypes';
+import { floorKey, floorOrder, sliderBounds } from '@/lib/derived';
+import RangeSlider from '@/components/RangeSlider.vue';
 
 const props = defineProps<{ open: boolean; matchCount: number }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 const { filters, update, reset, toggleArray, activeCount } = useFilters();
-const { cities } = useHouses();
+const { cities, houses } = useHouses();
 const { objectTypes, load: loadObjectTypes } = useObjectTypes();
 onMounted(() => loadObjectTypes());
 
 const roomChoices = [1, 2, 3, 4, 5];
 const deadlinePresets: Array<{ key: DeadlinePreset; label: string }> = [
   { key: 'all', label: 'Any deadline' },
-  { key: 'today', label: 'Today' },
+  { key: 'today', label: 'Today or earlier' },
   { key: 'next3', label: 'Next 3 days' },
   { key: 'next7', label: 'Next 7 days' },
   { key: 'month', label: 'This month' },
@@ -35,13 +37,29 @@ const sortChoices: Array<{ key: SortKey; label: string }> = [
   { key: 'roomsMany', label: 'Most rooms first' },
 ];
 
-function numericInputHandler(key: keyof typeof defaultFilters) {
-  return (e: Event) => {
-    const raw = (e.target as HTMLInputElement).value;
-    const num = raw === '' ? null : Number(raw);
-    update({ [key]: num == null || !Number.isFinite(num) ? null : num } as never);
-  };
-}
+// Slider ranges and floor choices come from the listings of the selected
+// types, so parking rents do not stretch the scale for homes.
+const typedHouses = computed(() =>
+  filters.value.types.length ? houses.value.filter((h) => filters.value.types.includes(h.type ?? '')) : houses.value,
+);
+const values = (pick: (h: (typeof houses.value)[number]) => number | null) =>
+  typedHouses.value.map(pick).filter((v): v is number => v != null);
+const areaBounds = computed(() => sliderBounds(values((h) => h.area)));
+const rentBounds = computed(() => sliderBounds(values((h) => h.rent)));
+const queueBounds = computed(() => sliderBounds(values((h) => h.queuePoints)));
+
+const fmtArea = (n: number) => `${n} m²`;
+const fmtRent = (n: number) => `${n.toLocaleString('sv-SE')} kr`;
+const fmtQueue = (n: number) => `${n.toLocaleString('sv-SE')} p`;
+
+const floorChoices = computed(() => {
+  const byKey = new Map<string, string>();
+  for (const h of typedHouses.value) {
+    const key = floorKey(h);
+    if (key && !byKey.has(key)) byKey.set(key, h.floorDisplayName as string);
+  }
+  return [...byKey].map(([key, label]) => ({ key, label })).sort((a, b) => floorOrder(a.key) - floorOrder(b.key));
+});
 
 const titleId = computed(() => `filter-sheet-title-${Math.random().toString(36).slice(2, 8)}`);
 
@@ -134,44 +152,58 @@ onBeforeUnmount(() => {
               {{ r }} room{{ r === 1 ? '' : 's' }}
             </button>
           </div>
-          <div class="range-row">
-            <label class="field">
-              <span>Area min (m²)</span>
-              <input type="number" min="0" :value="filters.areaMin ?? ''" @input="numericInputHandler('areaMin')" />
-            </label>
-            <label class="field">
-              <span>Area max (m²)</span>
-              <input type="number" min="0" :value="filters.areaMax ?? ''" @input="numericInputHandler('areaMax')" />
-            </label>
+          <RangeSlider
+            v-if="areaBounds"
+            label="Area"
+            v-bind="areaBounds"
+            :low="filters.areaMin"
+            :high="filters.areaMax"
+            :format="fmtArea"
+            @change="(lo, hi) => update({ areaMin: lo, areaMax: hi })"
+          />
+        </section>
+
+        <section v-if="floorChoices.length" class="group">
+          <h3>Floor</h3>
+          <div class="pill-row">
+            <button
+              v-for="fl in floorChoices"
+              :key="fl.key"
+              type="button"
+              :class="['pill', { active: filters.floors.includes(fl.key) }]"
+              @click="toggleArray('floors', fl.key)"
+            >
+              {{ en(fl.label) }}
+            </button>
           </div>
         </section>
 
         <section class="group">
           <h3>Cost</h3>
-          <div class="range-row">
-            <label class="field">
-              <span>Rent min (kr)</span>
-              <input type="number" min="0" step="100" :value="filters.rentMin ?? ''" @input="numericInputHandler('rentMin')" />
-            </label>
-            <label class="field">
-              <span>Rent max (kr)</span>
-              <input type="number" min="0" step="100" :value="filters.rentMax ?? ''" @input="numericInputHandler('rentMax')" />
-            </label>
-          </div>
+          <RangeSlider
+            v-if="rentBounds"
+            label="Monthly rent"
+            v-bind="rentBounds"
+            :low="filters.rentMin"
+            :high="filters.rentMax"
+            :format="fmtRent"
+            @change="(lo, hi) => update({ rentMin: lo, rentMax: hi })"
+          />
+          <p v-else class="empty-note">No rents to compare for these types.</p>
         </section>
 
         <section class="group">
           <h3>Queue pressure</h3>
-          <div class="range-row">
-            <label class="field">
-              <span>Queue min</span>
-              <input type="number" min="0" :value="filters.queueMin ?? ''" @input="numericInputHandler('queueMin')" />
-            </label>
-            <label class="field">
-              <span>Queue max</span>
-              <input type="number" min="0" :value="filters.queueMax ?? ''" @input="numericInputHandler('queueMax')" />
-            </label>
-          </div>
+          <RangeSlider
+            v-if="queueBounds"
+            label="Queue points cut-off"
+            v-bind="queueBounds"
+            :low="filters.queueMin"
+            :high="filters.queueMax"
+            :format="fmtQueue"
+            @change="(lo, hi) => update({ queueMin: lo, queueMax: hi })"
+          />
+          <p v-else class="empty-note">No queue cut-offs published yet for these types.</p>
           <label class="toggle">
             <input type="checkbox" :checked="filters.includeUnknownQueue" @change="update({ includeUnknownQueue: ($event.target as HTMLInputElement).checked })" />
             <span>Include listings with no queue data</span>
@@ -191,10 +223,6 @@ onBeforeUnmount(() => {
               {{ d.label }}
             </button>
           </div>
-          <label class="toggle">
-            <input type="checkbox" :checked="filters.hidePassed" @change="update({ hidePassed: ($event.target as HTMLInputElement).checked })" />
-            <span>Hide listings whose deadline has passed</span>
-          </label>
         </section>
 
         <section class="group">
@@ -307,13 +335,6 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.range-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -348,6 +369,12 @@ onBeforeUnmount(() => {
      field's minimum width and push the min/max pair out of the sheet. */
   width: 100%;
   min-width: 0;
+}
+
+.empty-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .toggle {
