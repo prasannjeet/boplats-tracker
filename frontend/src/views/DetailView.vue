@@ -3,10 +3,12 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useHouses } from '@/composables/useHouses';
 import { useSaved } from '@/composables/useSaved';
-import { fetchHouses } from '@/services/houses';
+import { useObjectTypes } from '@/composables/useObjectTypes';
+import { fetchHouse } from '@/services/houses';
 import type { House } from '@/types/house';
 import HouseMap from '@/components/HouseMap.vue';
 import HouseMiniCard from '@/components/HouseMiniCard.vue';
+import ListingImage from '@/components/ListingImage.vue';
 import {
   competitionLabel,
   competitionTier,
@@ -33,22 +35,23 @@ const props = defineProps<{ internalId: string }>();
 const router = useRouter();
 const { houses, load, loading } = useHouses();
 const { isSaved, toggle } = useSaved();
+const { objectTypes, load: loadObjectTypes } = useObjectTypes();
 
 const tab = ref<'photos' | 'plans'>('photos');
 const photoIndex = ref(0);
 const planIndex = ref(0);
 
-// Ended listings are excluded from the default /api/houses response, so a
-// deep link to one falls back to a single includeEnded fetch.
+// /api/houses holds active listings only, so a deep link to an ended one
+// (or one that is not loaded) falls back to fetching that single listing.
 const fallbackHouse = ref<House | null>(null);
 const resolved = ref(false);
 
 onMounted(async () => {
+  loadObjectTypes();
   await load();
   if (!houses.value.some((h) => h.internalId === Number(props.internalId))) {
     try {
-      const all = await fetchHouses(true);
-      fallbackHouse.value = all.find((h) => h.internalId === Number(props.internalId)) ?? null;
+      fallbackHouse.value = await fetchHouse(Number(props.internalId));
     } catch {
       // fall through to the not-found state
     }
@@ -104,6 +107,20 @@ const heroIndex = computed({
 const currentItem = computed<HeroItem | null>(() => heroItems.value[heroIndex.value] ?? null);
 
 const headline = computed(() => (house.value ? shortHeadline(house.value) : ''));
+const typeName = computed(() => {
+  const h = house.value;
+  if (!h) return '';
+  return h.rentalObjectType ?? objectTypes.value.find((ot) => ot.typeId === h.type)?.displayName ?? h.type ?? 'Residential';
+});
+
+// English machine translation by default; the Swedish original on request.
+const showOriginal = ref(false);
+const hasTranslation = computed(() => !!house.value?.descriptionEn);
+const descriptionText = computed(() => {
+  const h = house.value;
+  if (!h) return null;
+  return hasTranslation.value && !showOriginal.value ? h.descriptionEn : h.description;
+});
 const tier = computed(() => competitionTier(house.value?.queuePoints ?? null));
 const days = computed(() => (house.value ? daysUntil(house.value.applicationDeadline) : null));
 const countdownClass = computed(() => {
@@ -141,7 +158,7 @@ const nearby = computed(() => {
   if (!house.value) return [];
   const city = house.value.city?.toLocaleLowerCase('sv-SE');
   return houses.value
-    .filter((h) => h.internalId !== id.value && h.endDate == null && h.city?.toLocaleLowerCase('sv-SE') === city)
+    .filter((h) => h.internalId !== id.value && h.city?.toLocaleLowerCase('sv-SE') === city)
     .slice(0, 4);
 });
 
@@ -227,7 +244,7 @@ function goBack() {
               </a>
             </div>
           </object>
-          <img v-else :src="currentItem.src" :alt="`${headline} – ${currentItem.label}`" />
+          <ListingImage v-else :src="currentItem.src" :alt="`${headline} – ${currentItem.label}`" />
 
           <span class="hero-label">{{ currentItem.label }}</span>
 
@@ -274,7 +291,7 @@ function goBack() {
             :class="['thumb', { on: i === heroIndex, 'thumb-pdf': item.isPdf }]"
             @click="setHeroIndex(i)"
           >
-            <img v-if="!item.isPdf" :src="item.src" alt="" loading="lazy" />
+            <ListingImage v-if="!item.isPdf" :src="item.src" alt="" loading="lazy" />
             <span v-else class="thumb-pdf-content" aria-hidden="true">
               <svg viewBox="0 0 24 24">
                 <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
@@ -287,7 +304,7 @@ function goBack() {
       </div>
 
       <div class="title-block">
-        <span class="kicker">{{ house.type ?? 'Residential' }} · {{ house.number ?? house.id }}</span>
+        <span class="kicker">{{ typeName }} · {{ house.number ?? house.id }}</span>
         <h1 class="display title">
           {{ headline }}<span class="dot"></span>
         </h1>
@@ -346,21 +363,27 @@ function goBack() {
         <div class="fact"><b>{{ photos.length }}</b><span>images</span></div>
         <div v-if="nrApplications != null" class="fact">
           <b>{{ nrApplications.toLocaleString('sv-SE') }}</b>
-          <span>sökande</span>
+          <span>applicants</span>
         </div>
       </div>
     </section>
 
     <section v-if="amenities.length > 0" class="panel">
-      <h2 class="panel-title">Ingår i hyran</h2>
+      <h2 class="panel-title">Included in rent</h2>
       <div class="amenities">
         <span v-for="a in amenities" :key="a" class="amenity-chip">{{ a }}</span>
       </div>
     </section>
 
-    <section v-if="house.description" class="panel">
-      <h2 class="panel-title">Description</h2>
-      <p class="copy">{{ house.description }}</p>
+    <section v-if="descriptionText" class="panel">
+      <header class="panel-head">
+        <h2 class="panel-title">Description</h2>
+        <button v-if="hasTranslation" type="button" class="panel-link" @click="showOriginal = !showOriginal">
+          {{ showOriginal ? 'Show translation' : 'Show original' }}
+        </button>
+      </header>
+      <p class="copy" :lang="hasTranslation && !showOriginal ? 'en' : 'sv'">{{ descriptionText }}</p>
+      <p v-if="hasTranslation && !showOriginal" class="mono">Machine-translated from Swedish.</p>
     </section>
 
     <section v-if="house.latitude != null && house.longitude != null" class="panel">
@@ -446,7 +469,10 @@ function goBack() {
 
 .hero {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
+  /* minmax(0, …): a 1fr track's minimum is its content's min-content width,
+     so the thumbnail strip (one long non-wrapping row) or a long title would
+     widen the columns past the page instead of scrolling or wrapping. */
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 36px;
   align-items: start;
 }
@@ -698,7 +724,7 @@ function goBack() {
 }
 
 .title {
-  font-size: clamp(40px, 5.5vw, 72px);
+  font-size: clamp(36px, 5.5vw, 72px);
   line-height: 0.95;
   margin: 4px 0;
 }
@@ -737,13 +763,13 @@ function goBack() {
 
 .status-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
 .status-card {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
   padding: 20px 22px;
@@ -813,8 +839,10 @@ function goBack() {
 
 .panel-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
+  gap: 8px 16px;
 }
 
 .panel-title {
@@ -827,14 +855,16 @@ function goBack() {
 
 .panel-link {
   font-weight: 600;
+  background: none;
+  border: 0;
   border-bottom: 2px solid var(--ink);
-  padding-bottom: 2px;
+  padding: 0 0 2px;
   font-size: 13px;
 }
 
 .facts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -869,7 +899,7 @@ function goBack() {
 
 .nearby {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -898,13 +928,13 @@ function goBack() {
 
 @media (max-width: 960px) {
   .hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .status-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .nearby {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .panel {
     padding: 22px 18px;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
+import ListingImage from './ListingImage.vue';
 import type { House } from '@/types/house';
 import { hasFloorplan, locationLabel, primaryImage, shortHeadline } from '@/lib/derived';
 import { formatArea, formatNumber, formatRooms } from '@/lib/format';
@@ -33,8 +34,7 @@ const loc = computed(() => locationLabel(props.house));
 <template>
   <RouterLink :to="detailRoute" class="feature">
     <div class="media">
-      <img v-if="image" :src="image" :alt="headline" loading="lazy" />
-      <div v-else class="placeholder" aria-hidden="true" />
+      <ListingImage :src="image" :alt="headline" loading="lazy" />
     </div>
     <div class="caption">
       <span class="metric">{{ headlineMetric }}</span>
@@ -74,12 +74,6 @@ const loc = computed(() => locationLabel(props.house));
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.placeholder {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(135deg, #2a261f, #14110d);
 }
 
 .caption {

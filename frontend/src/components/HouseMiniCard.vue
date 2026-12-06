@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
+import ListingImage from './ListingImage.vue';
 import type { House } from '@/types/house';
 import { locationLabel, primaryImage, shortHeadline } from '@/lib/derived';
 import { formatCountdown, formatRent, formatRooms } from '@/lib/format';
@@ -18,8 +19,7 @@ const location = computed(() => locationLabel(props.house));
 <template>
   <RouterLink :to="detailRoute" class="mini">
     <div class="thumb">
-      <img v-if="image" :src="image" :alt="headline" loading="lazy" />
-      <div v-else class="placeholder" aria-hidden="true" />
+      <ListingImage :src="image" :alt="headline" loading="lazy" />
     </div>
     <div class="text">
       <h4>{{ headline }}</h4>
@@ -35,7 +35,7 @@ const location = computed(() => locationLabel(props.house));
 <style scoped>
 .mini {
   display: grid;
-  grid-template-columns: 72px 1fr auto;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 12px;
@@ -63,12 +63,6 @@ const location = computed(() => locationLabel(props.house));
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.placeholder {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(135deg, var(--bg-soft), var(--surface-2));
 }
 
 .text {

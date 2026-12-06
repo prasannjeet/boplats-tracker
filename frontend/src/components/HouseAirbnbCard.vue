@@ -61,6 +61,7 @@ const metaLine = computed(() => {
 
 <style scoped>
 .airbnb-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface);

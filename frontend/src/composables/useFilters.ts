@@ -183,6 +183,7 @@ function matchesText(h: House, q: string): boolean {
     h.localId,
     h.number,
     h.description,
+    h.descriptionEn,
   ];
   for (const v of haystacks) {
     if (v && v.toLocaleLowerCase('sv-SE').includes(needle)) return true;

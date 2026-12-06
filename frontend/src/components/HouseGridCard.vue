@@ -100,6 +100,7 @@ const countdownClass = computed(() => {
 }
 
 .title {
+  min-width: 0;
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 900;

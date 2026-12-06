@@ -85,14 +85,14 @@ onBeforeUnmount(() => {
 
       <div class="scroll">
         <section class="group">
-          <h3>Typ</h3>
+          <h3>Type</h3>
           <div class="pill-row">
             <button
               type="button"
               :class="['pill', { active: filters.types.length === 0 }]"
               @click="update({ types: [] })"
             >
-              Alla typer
+              All types
             </button>
             <button
               v-for="ot in objectTypes"
@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
 
 .range-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
@@ -343,6 +343,10 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 600;
   padding: 2px 0;
+  /* Inputs have an intrinsic width (~20ch) that would otherwise set the
+     field's minimum width and push the min/max pair out of the sheet. */
+  width: 100%;
+  min-width: 0;
 }
 
 .toggle {

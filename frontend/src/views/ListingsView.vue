@@ -14,7 +14,7 @@ import TypeSelectorRow from '@/components/TypeSelectorRow.vue';
 import { useObjectTypes } from '@/composables/useObjectTypes';
 
 const { houses, freshness, load, loading, error } = useHouses();
-const { load: loadObjectTypes } = useObjectTypes();
+const { objectTypes, load: loadObjectTypes } = useObjectTypes();
 const { filters, update, activeCount } = useFilters();
 
 const sheetOpen = ref(false);
@@ -45,8 +45,7 @@ watch(sentinel, (el) => {
 
 const filtered = computed(() => {
   const now = Date.now();
-  const base = houses.value.filter((h) => h.endDate == null);
-  const matched = filterHouses(base, filters.value, now);
+  const matched = filterHouses(houses.value, filters.value, now);
   return sortHouses(matched, filters.value.sort, now);
 });
 
@@ -57,14 +56,16 @@ watch(filtered, () => {
 const visibleHouses = computed(() => filtered.value.slice(0, visibleCount.value));
 
 const summaryParts = computed(() => {
-  const parts: string[] = [];
   const f = filters.value;
+  // The type filter is always stated: the default view is narrowed to one type,
+  // so "all listings" would be untrue whenever a type is selected.
+  const typeNames = f.types.map((t) => objectTypes.value.find((ot) => ot.typeId === t)?.displayName ?? t);
+  const parts: string[] = [typeNames.length ? typeNames.join(', ') : 'all types'];
   if (f.cities.length) parts.push(f.cities.join(', '));
   if (f.rooms.length) parts.push(`${f.rooms.join(', ')} rooms`);
   if (f.rentMin != null || f.rentMax != null) parts.push(`rent ${f.rentMin ?? '–'}–${f.rentMax ?? '–'} kr`);
   if (f.deadline !== 'all') parts.push(`deadline ${f.deadline.replace('next', 'in ')}`);
   if (f.hasFloorplan) parts.push('floor plan');
-  if (parts.length === 0) parts.push('all active listings');
   return parts.join(' · ');
 });
 
@@ -202,6 +203,7 @@ function setQuery(q: string) {
 <style scoped>
 /* Base: same as .page but controlled here */
 .listings {
+  width: 100%;
   max-width: var(--page-max);
   margin: 0 auto;
   padding: clamp(20px, 4vw, 48px) var(--page-pad) 96px;
@@ -219,6 +221,7 @@ function setQuery(q: string) {
 }
 
 .is-split .page-inner {
+  width: 100%;
   max-width: var(--page-max);
   margin: 0 auto;
   padding: clamp(20px, 4vw, 48px) var(--page-pad) 24px;
@@ -227,14 +230,14 @@ function setQuery(q: string) {
 /* ---- Split layout ---- */
 .split-airbnb {
   display: grid;
-  grid-template-columns: minmax(360px, 50%) 1fr;
+  grid-template-columns: minmax(360px, 50%) minmax(0, 1fr);
   gap: 0;
   align-items: start;
 }
 
 .split-left {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
   padding: 20px var(--page-pad) 48px;
   align-content: start;
@@ -243,7 +246,7 @@ function setQuery(q: string) {
 .split-right {
   position: sticky;
   top: 66px; /* .app-header: 30px logo + 2×18px padding */
-  height: calc(100vh - 66px);
+  height: calc(100dvh - 66px);
 }
 
 .split-right :deep(.house-map) {
@@ -288,6 +291,7 @@ function setQuery(q: string) {
 }
 
 .summary {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -307,6 +311,7 @@ function setQuery(q: string) {
 
 .bar-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
 }
@@ -390,7 +395,7 @@ function setQuery(q: string) {
 
 .grid-stack {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 22px;
 }
 
@@ -426,7 +431,7 @@ function setQuery(q: string) {
 
 @media (max-width: 980px) {
   .split-airbnb {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .split-right {
     position: relative;
@@ -443,7 +448,7 @@ function setQuery(q: string) {
 
 @media (max-width: 600px) {
   .split-left {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .head {
     flex-direction: column;

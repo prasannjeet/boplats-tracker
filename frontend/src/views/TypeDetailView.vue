@@ -8,6 +8,7 @@ import { sortHouses } from '@/composables/useFilters';
 import TypeMetaHeader from '@/components/TypeMetaHeader.vue';
 import HouseCard from '@/components/HouseCard.vue';
 import type { ObjectType } from '@/types/objectType';
+import { formatListingCount } from '@/lib/derived';
 
 const props = defineProps<{ typeId: string }>();
 const router = useRouter();
@@ -32,10 +33,8 @@ onMounted(async () => {
 });
 
 const typedHouses = computed(() => {
-  const active = houses.value.filter(
-    (h) => h.endDate == null && (h.type ?? '') === props.typeId,
-  );
-  return sortHouses(active, 'deadline', Date.now());
+  const ofType = houses.value.filter((h) => (h.type ?? '') === props.typeId);
+  return sortHouses(ofType, 'deadline', Date.now());
 });
 </script>
 
@@ -51,11 +50,11 @@ const typedHouses = computed(() => {
     </div>
 
     <template v-else-if="objectType">
-      <TypeMetaHeader :object-type="objectType" />
+      <TypeMetaHeader :object-type="objectType" :active-count="typedHouses.length" />
 
       <section class="listings-section">
         <div class="list-head">
-          <strong>{{ typedHouses.length }} aktiva objekt</strong>
+          <strong>{{ formatListingCount(typedHouses.length) }}</strong>
         </div>
 
         <div v-if="typedHouses.length > 0" class="list-stack">
@@ -63,9 +62,9 @@ const typedHouses = computed(() => {
         </div>
 
         <div v-else class="empty">
-          <p>Inga aktiva objekt för denna typ just nu.</p>
+          <p>No active listings of this type right now.</p>
           <button class="btn ghost" type="button" @click="router.push('/listings')">
-            Visa alla listings
+            Show all listings
           </button>
         </div>
       </section>

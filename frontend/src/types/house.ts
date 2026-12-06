@@ -30,6 +30,8 @@ export interface House {
 
   address: string | null;
   description: string | null;
+  // English machine translation of the Swedish `description`; null until translated.
+  descriptionEn: string | null;
 
   rent: number | null;
   area: number | null;

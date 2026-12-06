@@ -8,6 +8,7 @@ import 'leaflet.markercluster/dist/MarkerCluster.css';
 import router from '@/router';
 import type { House } from '@/types/house';
 import { competitionTier, typeSvgIcon } from '@/lib/derived';
+import { getAppConfig } from '@/services/config';
 import MapPopupCard from './MapPopupCard.vue';
 
 const props = defineProps<{ houses: House[]; highlightId?: number | null; height?: string }>();
@@ -18,6 +19,8 @@ let mapInstance: LMap | null = null;
 let clusterGroup: MarkerClusterGroup | null = null;
 const markerByInternalId = new Map<number, Marker>();
 const popupApps = new Map<number, VueApp>();
+
+const MAX_ZOOM = 19;
 
 const containerStyle = computed(() => ({ height: props.height ?? '600px' }));
 
@@ -112,15 +115,26 @@ function fitToMarkers() {
   mapInstance.fitBounds(bounds, { padding: [40, 40], maxZoom: 14 });
 }
 
-onMounted(() => {
-  if (!mapEl.value) return;
-  mapInstance = L.map(mapEl.value, { zoomControl: true, attributionControl: true });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+// The tile URL (with its API key) comes from the backend; markers render
+// immediately and the base map follows once the config has resolved.
+async function addTileLayer() {
+  const { mapTileUrl } = await getAppConfig();
+  if (!mapInstance) return;
+  L.tileLayer(mapTileUrl, {
     attribution:
       '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>',
     subdomains: ['a', 'b', 'c', 'd'],
-    maxZoom: 19,
+    maxZoom: MAX_ZOOM,
   }).addTo(mapInstance);
+}
+
+onMounted(() => {
+  if (!mapEl.value) return;
+  // maxZoom on the map itself: the tile layer (which would otherwise supply
+  // it) arrives asynchronously, and the cluster group throws "Map has no
+  // maxZoom specified" when it is added to a map without one.
+  mapInstance = L.map(mapEl.value, { zoomControl: true, attributionControl: true, maxZoom: MAX_ZOOM });
+  addTileLayer();
 
   clusterGroup = L.markerClusterGroup({
     showCoverageOnHover: false,

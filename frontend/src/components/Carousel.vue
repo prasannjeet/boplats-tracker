@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
+import ListingImage from './ListingImage.vue';
 
 const props = defineProps<{
   images: string[];
@@ -32,8 +33,8 @@ function stop(e: Event) {
 
 <template>
   <div class="carousel" :class="{ cover }">
+    <ListingImage :src="safeImages[index]" :alt="alt ?? 'Listing image'" loading="lazy" decoding="async" />
     <template v-if="safeImages.length > 0">
-      <img :src="safeImages[index]" :alt="alt ?? 'Listing image'" loading="lazy" decoding="async" />
       <span v-if="currentLabel" class="label">{{ currentLabel }}</span>
       <button
         v-if="safeImages.length > 1"
@@ -64,9 +65,6 @@ function stop(e: Event) {
         />
       </div>
     </template>
-    <div v-else class="placeholder" aria-hidden="true">
-      <svg viewBox="0 0 24 24"><path d="M4 6h16v12H4z" /><path d="m4 16 5-5 4 4 3-3 4 4" /><circle cx="9" cy="10" r="1.5" /></svg>
-    </div>
   </div>
 </template>
 
@@ -167,24 +165,5 @@ function stop(e: Event) {
 .carousel .dots button.on {
   background: var(--white);
   transform: scale(1.35);
-}
-
-.placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  color: var(--line-strong);
-}
-
-.placeholder svg {
-  width: 60px;
-  height: 60px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 </style>

@@ -1,4 +1,5 @@
 import type { House } from '@/types/house';
+import type { ObjectType } from '@/types/objectType';
 
 export type CompetitionTier = 'low' | 'medium' | 'high' | 'very-high' | 'unknown';
 
@@ -97,7 +98,7 @@ export function competitionDisplay(house: Pick<House, 'queuePoints' | 'nrApplica
     return `${Math.round(house.queuePoints).toLocaleString('sv-SE')} pts`;
   }
   if (house.nrApplications != null) {
-    return `${house.nrApplications.toLocaleString('sv-SE')} sökande`;
+    return `${house.nrApplications.toLocaleString('sv-SE')} applicants`;
   }
   return null;
 }
@@ -119,4 +120,32 @@ export function parseAmenities(includedJson: string | null | undefined): string[
   } catch {
     return [];
   }
+}
+
+export function typePriceRange(ot: Pick<ObjectType, 'minPrice' | 'maxPrice'>): string | null {
+  const { minPrice, maxPrice } = ot;
+  const fmt = (n: number) => Math.round(n).toLocaleString('sv-SE');
+  if (minPrice != null && maxPrice != null) {
+    if (minPrice === maxPrice) return `${fmt(minPrice)} kr/month`;
+    return `${fmt(minPrice)}–${fmt(maxPrice)} kr/month`;
+  }
+  if (minPrice != null) return `from ${fmt(minPrice)} kr/month`;
+  if (maxPrice != null && maxPrice > 0) return `up to ${fmt(maxPrice)} kr/month`;
+  return null;
+}
+
+export function typeSizeRange(ot: Pick<ObjectType, 'minRooms' | 'maxRooms' | 'minSize' | 'maxSize'>): string | null {
+  const { minRooms, maxRooms, minSize, maxSize } = ot;
+  const parts: string[] = [];
+  if (minRooms != null && maxRooms != null && minRooms !== maxRooms) {
+    parts.push(`${minRooms}–${maxRooms} rooms`);
+  }
+  if (minSize != null && maxSize != null && maxSize > 0 && minSize !== maxSize) {
+    parts.push(`${Math.round(minSize)}–${Math.round(maxSize)} m²`);
+  }
+  return parts.join(' · ') || null;
+}
+
+export function formatListingCount(count: number): string {
+  return count === 1 ? '1 active listing' : `${count.toLocaleString('sv-SE')} active listings`;
 }

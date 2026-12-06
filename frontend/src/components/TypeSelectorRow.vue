@@ -4,10 +4,12 @@ import { computed, onMounted } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useObjectTypes } from '@/composables/useObjectTypes';
 import { useFilters } from '@/composables/useFilters';
+import { useHouses } from '@/composables/useHouses';
 import { typeIcon } from '@/lib/derived';
 
 const { objectTypes, load } = useObjectTypes();
 const { filters, update } = useFilters();
+const { countByType, loaded: housesLoaded } = useHouses();
 
 onMounted(() => load());
 
@@ -30,7 +32,7 @@ function selectAll() {
 <template>
   <div class="type-row" role="toolbar" aria-label="Filter by property type">
     <button type="button" :class="['type-chip', { active: isAllActive }]" @click="selectAll">
-      Alla typer
+      All types
     </button>
     <span v-for="ot in objectTypes" :key="ot.typeId" class="type-chip-group">
       <button
@@ -40,13 +42,13 @@ function selectAll() {
       >
         <span class="type-icon" aria-hidden="true">{{ typeIcon(ot.typeId) }}</span>
         {{ ot.displayName ?? ot.typeId }}
-        <span v-if="ot.numberOfMarketObjects != null" class="type-count">{{ ot.numberOfMarketObjects }}</span>
+        <span v-if="housesLoaded" class="type-count">{{ countByType.get(ot.typeId) ?? 0 }}</span>
       </button>
       <RouterLink
         :to="`/types/${ot.typeId}`"
         class="type-info-link"
-        :title="`Om ${ot.displayName ?? ot.typeId}`"
-        aria-label="Mer info"
+        :title="`About ${ot.displayName ?? ot.typeId}`"
+        :aria-label="`About ${ot.displayName ?? ot.typeId}`"
       >ℹ</RouterLink>
     </span>
   </div>
@@ -64,12 +66,17 @@ function selectAll() {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  max-width: 100%;
 }
 
 .type-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* A long type name wraps inside the chip instead of widening the row. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
   padding: 7px 14px;
   border-radius: var(--r-pill);
   background: var(--surface-2);

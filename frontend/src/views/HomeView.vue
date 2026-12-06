@@ -2,16 +2,14 @@
 import { computed, onMounted } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useHouses } from '@/composables/useHouses';
-import { useFilters } from '@/composables/useFilters';
+import { defaultFilters, filterHouses } from '@/composables/useFilters';
 import HouseCard from '@/components/HouseCard.vue';
 import HouseFeatureCard from '@/components/HouseFeatureCard.vue';
 import { daysUntil, formatRelative } from '@/lib/format';
-import { filterHouses } from '@/composables/useFilters';
 import ObjectTypeCard from '@/components/ObjectTypeCard.vue';
 import { useObjectTypes } from '@/composables/useObjectTypes';
 
-const { houses, freshness, load, loading, error } = useHouses();
-const { filters } = useFilters();
+const { houses, freshness, citiesByFrequency, countByType, load, loading, error } = useHouses();
 const { objectTypes, load: loadObjectTypes } = useObjectTypes();
 
 onMounted(() => {
@@ -19,27 +17,33 @@ onMounted(() => {
   loadObjectTypes();
 });
 
-const active = computed(() => houses.value.filter((h) => h.endDate == null));
-
 const stats = computed(() => {
-  const all = active.value;
-  const matched = filterHouses(all, filters.value, Date.now());
-  const cities = new Set<string>();
-  let withCoords = 0;
-  for (const h of all) {
-    if (h.city) cities.add(h.city.toLocaleLowerCase('sv-SE'));
-    if (h.latitude != null && h.longitude != null) withCoords++;
-  }
+  const all = houses.value;
   return {
     total: all.length,
-    matched: matched.length,
-    cities: cities.size,
-    withCoords,
+    // What /listings shows before any filter is touched (residential only),
+    // so the "Browse N homes" call to action matches the page it opens.
+    defaultView: filterHouses(all, defaultFilters, Date.now()).length,
+    cities: citiesByFrequency.value.length,
   };
 });
 
+const regionSummary = computed(() => citiesByFrequency.value.slice(0, 3).join(' · ') || '–');
+
+// Parking rents (a few hundred kr) would make the range meaningless for homes.
+const rentRange = computed(() => {
+  const rents = houses.value
+    .filter((h) => h.type !== 'parking' && h.rent != null && h.rent > 0)
+    .map((h) => h.rent as number);
+  if (rents.length === 0) return '–';
+  const fmt = (n: number) => n.toLocaleString('sv-SE');
+  const low = Math.floor(Math.min(...rents) / 100) * 100;
+  const high = Math.ceil(Math.max(...rents) / 100) * 100;
+  return low === high ? `${fmt(low)} kr / month` : `${fmt(low)}–${fmt(high)} kr / month`;
+});
+
 const endingSoon = computed(() => {
-  return active.value
+  return houses.value
     .filter((h) => {
       const d = daysUntil(h.applicationDeadline, new Date());
       return d != null && d >= 0 && d <= 7;
@@ -49,15 +53,13 @@ const endingSoon = computed(() => {
 });
 
 const highestQueue = computed(() => {
-  return active.value
+  return houses.value
     .filter((h) => h.queuePoints != null)
     .sort((a, b) => (b.queuePoints as number) - (a.queuePoints as number))
     .slice(0, 3);
 });
 
-const browseTypes = computed(() =>
-  objectTypes.value.filter((ot) => (ot.numberOfMarketObjects ?? 0) > 0),
-);
+const browseTypes = computed(() => objectTypes.value.filter((ot) => (countByType.value.get(ot.typeId) ?? 0) > 0));
 
 const lastFetched = computed(() => formatRelative(freshness.value?.toISOString() ?? null));
 </script>
@@ -86,11 +88,11 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
         <dl class="hero-card-list">
           <div class="hero-card-row">
             <dt>Region</dt>
-            <dd>Växjö · Lammhult · Rottne</dd>
+            <dd>{{ regionSummary }}</dd>
           </div>
           <div class="hero-card-row">
             <dt>Rent range</dt>
-            <dd>3 000–12 500 kr / month</dd>
+            <dd>{{ rentRange }}</dd>
           </div>
           <div class="hero-card-row">
             <dt>Deadlines</dt>
@@ -98,7 +100,7 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
           </div>
         </dl>
         <RouterLink to="/listings" class="btn solid hero-cta">
-          Browse {{ active.length }} listings
+          Browse {{ stats.defaultView }} homes
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></svg>
         </RouterLink>
       </aside>
@@ -107,11 +109,11 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
     <section class="stat-row" aria-label="Catalogue overview">
       <div class="stat">
         <strong class="stat-value">{{ stats.total }}</strong>
-        <span class="stat-label">active homes</span>
+        <span class="stat-label">active listings</span>
       </div>
       <div class="stat">
-        <strong class="stat-value">{{ stats.matched }}</strong>
-        <span class="stat-label">match current filters</span>
+        <strong class="stat-value">{{ stats.defaultView }}</strong>
+        <span class="stat-label">homes to apply for</span>
       </div>
       <div class="stat">
         <strong class="stat-value">{{ stats.cities }}</strong>
@@ -160,15 +162,15 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
     <section v-if="browseTypes.length >= 2" class="section">
       <header class="section-head">
         <div>
-          <span class="kicker">Alla typer</span>
+          <span class="kicker">All types</span>
           <h2 class="display section-title">
-            Bläddra efter<br />
-            typ<span class="dot"></span>
+            Browse by<br />
+            type<span class="dot"></span>
           </h2>
         </div>
       </header>
       <div class="type-grid">
-        <ObjectTypeCard v-for="ot in browseTypes" :key="ot.typeId" :object-type="ot" />
+        <ObjectTypeCard v-for="ot in browseTypes" :key="ot.typeId" :object-type="ot" :active-count="countByType.get(ot.typeId) ?? 0" />
       </div>
     </section>
 
@@ -186,7 +188,7 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
 
 .hero {
   display: grid;
-  grid-template-columns: 1fr minmax(280px, 380px);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
   gap: 48px;
   align-items: start;
   padding-top: 24px;
@@ -199,7 +201,7 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
 }
 
 .hero-title {
-  font-size: clamp(64px, 9vw, 132px);
+  font-size: clamp(48px, 9vw, 132px);
   line-height: 0.92;
 }
 
@@ -293,7 +295,7 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
 
 .stat-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
   padding: 32px 0;
   border-top: 1px solid var(--line);
@@ -325,7 +327,7 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
 
 .section-head {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 24px;
   align-items: end;
 }
@@ -358,7 +360,7 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
 
 .feature-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 22px;
 }
 
@@ -374,31 +376,25 @@ const lastFetched = computed(() => formatRelative(freshness.value?.toISOString()
 
 .type-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 20px;
 }
 
 @media (max-width: 960px) {
   .hero {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .hero-card {
     margin-top: 0;
   }
   .stat-row {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .feature-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .section-head {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 600px) {
-  .stat-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

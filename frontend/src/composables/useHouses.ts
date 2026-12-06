@@ -14,7 +14,10 @@ async function load(force = false) {
   loading.value = true;
   error.value = null;
   try {
-    houses.value = await fetchHouses();
+    // The API returns active listings only. Older backends also returned
+    // recently ended rows, so drop any that slip through: every view built on
+    // this list assumes it is active-only.
+    houses.value = (await fetchHouses()).filter((h) => h.endDate == null);
     loaded.value = true;
     lastLoadedAt.value = new Date();
   } catch (e) {
@@ -35,12 +38,33 @@ const freshness = computed<Date | null>(() => {
   return newest != null ? new Date(newest) : lastLoadedAt.value;
 });
 
-const cities = computed<string[]>(() => {
-  const set = new Set<string>();
+// Listing count per city (case-normalised: the data has both "VÄXJÖ" and "Växjö").
+const cityCounts = computed<Map<string, number>>(() => {
+  const counts = new Map<string, number>();
   for (const h of houses.value) {
-    if (h.city) set.add(normaliseCity(h.city));
+    if (!h.city) continue;
+    const city = normaliseCity(h.city);
+    counts.set(city, (counts.get(city) ?? 0) + 1);
   }
-  return Array.from(set).sort();
+  return counts;
+});
+
+const cities = computed<string[]>(() => Array.from(cityCounts.value.keys()).sort());
+
+const citiesByFrequency = computed<string[]>(() =>
+  Array.from(cityCounts.value.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'sv-SE'))
+    .map(([city]) => city),
+);
+
+// Active listings per object type id.
+const countByType = computed<Map<string, number>>(() => {
+  const counts = new Map<string, number>();
+  for (const h of houses.value) {
+    if (!h.type) continue;
+    counts.set(h.type, (counts.get(h.type) ?? 0) + 1);
+  }
+  return counts;
 });
 
 function normaliseCity(value: string): string {
@@ -55,6 +79,8 @@ export function useHouses() {
     error,
     freshness,
     cities,
+    citiesByFrequency,
+    countByType,
     load,
   };
 }

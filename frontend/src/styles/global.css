@@ -22,6 +22,9 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* A word longer than its line (street names, ids, URLs) breaks instead of
+     overflowing the viewport. */
+  overflow-wrap: break-word;
 }
 
 a {
@@ -34,8 +37,13 @@ button {
   cursor: pointer;
 }
 
-img {
+img,
+video,
+object {
   max-width: 100%;
+}
+
+img {
   display: block;
 }
 
@@ -75,6 +83,9 @@ textarea {
   line-height: 0.92;
   color: var(--ink);
   margin: 0;
+  /* Display type is huge: a single long word must be able to break so it
+     never sets the minimum width of its column. */
+  overflow-wrap: anywhere;
 }
 
 .dot {
@@ -193,6 +204,10 @@ textarea {
 }
 
 .page {
+  /* An explicit width: in the app shell's flex column, an auto-margined box
+     would otherwise shrink-to-fit its content and grow past the viewport as
+     soon as any descendant has a wide min-content size. */
+  width: 100%;
   max-width: var(--page-max);
   margin: 0 auto;
   padding: clamp(20px, 4vw, 48px) var(--page-pad) 96px;
@@ -200,7 +215,7 @@ textarea {
 
 .fact-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -219,6 +234,10 @@ textarea {
 .fact b {
   font-weight: 700;
   font-size: 14px;
+  /* A flex item is never narrower than its longest word; `anywhere` lets a
+     long value (area name, street) break so the fact fits its column. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .fact span {
@@ -235,6 +254,7 @@ textarea {
   line-height: 1.65;
   color: var(--ink-soft);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .deadline-soon {
@@ -245,31 +265,6 @@ textarea {
 .deadline-passed {
   color: var(--muted);
   text-decoration: line-through;
-}
-
-.scroll-row {
-  display: flex;
-  gap: 16px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  padding-bottom: 8px;
-  margin: 0 calc(var(--page-pad) * -1);
-  padding-left: var(--page-pad);
-  padding-right: var(--page-pad);
-}
-
-.scroll-row > * {
-  scroll-snap-align: start;
-  flex: 0 0 auto;
-}
-
-.scroll-row::-webkit-scrollbar {
-  height: 6px;
-}
-
-.scroll-row::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 999px;
 }
 
 /* leaflet integration with cream theme */

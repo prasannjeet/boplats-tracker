@@ -3,34 +3,13 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { ObjectType } from '@/types/objectType';
-import { typeIcon } from '@/lib/derived';
+import { formatListingCount, typeIcon, typePriceRange, typeSizeRange } from '@/lib/derived';
 
-const props = defineProps<{ objectType: ObjectType }>();
+// activeCount: active listings of this type, counted from the loaded houses.
+const props = defineProps<{ objectType: ObjectType; activeCount: number }>();
 
-const priceRange = computed(() => {
-  const { minPrice, maxPrice } = props.objectType;
-  if (minPrice == null && maxPrice == null) return null;
-  const fmt = (n: number) => Math.round(n).toLocaleString('sv-SE');
-  if (minPrice != null && maxPrice != null) {
-    if (minPrice === maxPrice) return `${fmt(minPrice)} kr/mån`;
-    return `${fmt(minPrice)}–${fmt(maxPrice)} kr/mån`;
-  }
-  if (minPrice != null) return `från ${fmt(minPrice)} kr/mån`;
-  if (maxPrice != null && maxPrice > 0) return `upp till ${fmt(maxPrice)} kr/mån`;
-  return null;
-});
-
-const sizeRange = computed(() => {
-  const { minRooms, maxRooms, minSize, maxSize } = props.objectType;
-  const parts: string[] = [];
-  if (minRooms != null && maxRooms != null && minRooms !== maxRooms) {
-    parts.push(`${minRooms}–${maxRooms} rum`);
-  }
-  if (minSize != null && maxSize != null && maxSize > 0 && minSize !== maxSize) {
-    parts.push(`${Math.round(minSize)}–${Math.round(maxSize)} m²`);
-  }
-  return parts.join(' · ') || null;
-});
+const priceRange = computed(() => typePriceRange(props.objectType));
+const sizeRange = computed(() => typeSizeRange(props.objectType));
 
 const listingsLink = computed(() => `/listings?types=${props.objectType.typeId}`);
 const detailLink = computed(() => `/types/${props.objectType.typeId}`);
@@ -41,15 +20,13 @@ const detailLink = computed(() => `/types/${props.objectType.typeId}`);
     <div class="ot-icon" aria-hidden="true">{{ typeIcon(objectType.typeId) }}</div>
     <div class="ot-body">
       <h3 class="ot-name">{{ objectType.displayName ?? objectType.typeId }}</h3>
-      <p v-if="objectType.numberOfMarketObjects != null" class="ot-count">
-        {{ objectType.numberOfMarketObjects.toLocaleString('sv-SE') }} objekt
-      </p>
+      <p class="ot-count">{{ formatListingCount(activeCount) }}</p>
       <p v-if="priceRange" class="ot-meta">{{ priceRange }}</p>
       <p v-if="sizeRange" class="ot-meta">{{ sizeRange }}</p>
     </div>
     <div class="ot-actions">
-      <RouterLink :to="listingsLink" class="btn solid ot-btn">Visa listings</RouterLink>
-      <RouterLink :to="detailLink" class="ot-link">Mer info →</RouterLink>
+      <RouterLink :to="listingsLink" class="btn solid ot-btn">Show listings</RouterLink>
+      <RouterLink :to="detailLink" class="ot-link">More info →</RouterLink>
     </div>
   </div>
 </template>

@@ -57,12 +57,12 @@ const moveIn = computed(() => formatShortDate(props.house.availableFrom));
       <div class="fact-grid">
         <div class="fact"><b>{{ formatRent(house.rent) }}</b><span>monthly rent</span></div>
         <div class="fact"><b>{{ formatArea(house.area) }}</b><span>living area</span></div>
-        <div class="fact"><b>{{ formatRooms(house.rooms) }}</b><span>residential</span></div>
+        <div class="fact"><b>{{ formatRooms(house.rooms) }}</b><span>layout</span></div>
         <div class="fact"><b>{{ formatCostPerM2(house.rent, house.area) }}</b><span>per m²</span></div>
       </div>
 
       <footer>
-        <div>
+        <div class="footer-text">
           <span :class="['countdown', countdownClass]">{{ formatCountdown(house.applicationDeadline) }}</span>
           <p class="meta">Move-in {{ moveIn }} · {{ tierLabel }}<span v-if="floorplanHint"> · {{ floorplanHint }}</span></p>
         </div>
@@ -75,7 +75,7 @@ const moveIn = computed(() => formatShortDate(props.house.availableFrom));
 <style scoped>
 .house-card {
   display: grid;
-  grid-template-columns: minmax(220px, 38%) 1fr;
+  grid-template-columns: minmax(220px, 38%) minmax(0, 1fr);
   gap: 0;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -133,6 +133,10 @@ header {
   font-size: 13px;
   color: var(--muted);
   margin: 0;
+}
+
+.footer-text {
+  min-width: 0;
 }
 
 footer {
@@ -212,7 +216,7 @@ footer {
 
 @media (max-width: 720px) {
   .house-card {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .house-card :deep(.carousel) {
     aspect-ratio: 16 / 10;

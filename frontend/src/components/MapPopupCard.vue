@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import type { House } from '@/types/house';
+import ListingImage from './ListingImage.vue';
 import { competitionTier, galleryImages, locationLabel, shortHeadline } from '@/lib/derived';
 import { formatArea, formatRent, formatRooms } from '@/lib/format';
 
@@ -36,8 +37,7 @@ function openDetail() {
 <template>
   <div class="popup-card" @click="openDetail" role="button" tabindex="0" @keydown.enter="openDetail">
     <div class="popup-media">
-      <img v-if="images.length" :src="images[imgIdx]" :alt="headline" class="popup-img" loading="lazy" />
-      <div v-else class="popup-img-placeholder" />
+      <ListingImage :src="images[imgIdx]" :alt="headline" class="popup-img" loading="lazy" />
       <button v-if="images.length > 1" class="img-nav prev" type="button" @click="prev" aria-label="Previous image">‹</button>
       <button v-if="images.length > 1" class="img-nav next" type="button" @click="next" aria-label="Next image">›</button>
       <div v-if="images.length > 1" class="img-dots" aria-hidden="true">
@@ -74,12 +74,6 @@ function openDetail() {
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.popup-img-placeholder {
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(135deg, var(--bg-soft), var(--surface-2));
 }
 
 .img-nav {

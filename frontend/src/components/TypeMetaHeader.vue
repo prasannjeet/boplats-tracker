@@ -2,54 +2,33 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ObjectType } from '@/types/objectType';
-import { typeIcon } from '@/lib/derived';
+import { typeIcon, typePriceRange, typeSizeRange } from '@/lib/derived';
 
-const props = defineProps<{ objectType: ObjectType }>();
+// activeCount: active listings of this type, counted from the loaded houses.
+const props = defineProps<{ objectType: ObjectType; activeCount: number }>();
 
-const priceRange = computed(() => {
-  const { minPrice, maxPrice } = props.objectType;
-  if (minPrice == null && maxPrice == null) return null;
-  const fmt = (n: number) => Math.round(n).toLocaleString('sv-SE');
-  if (minPrice != null && maxPrice != null) {
-    if (minPrice === maxPrice) return `${fmt(minPrice)} kr/mån`;
-    return `${fmt(minPrice)}–${fmt(maxPrice)} kr/mån`;
-  }
-  if (minPrice != null) return `från ${fmt(minPrice)} kr/mån`;
-  if (maxPrice != null && maxPrice > 0) return `upp till ${fmt(maxPrice)} kr/mån`;
-  return null;
-});
-
-const sizeRange = computed(() => {
-  const { minRooms, maxRooms, minSize, maxSize } = props.objectType;
-  const parts: string[] = [];
-  if (minRooms != null && maxRooms != null && minRooms !== maxRooms) {
-    parts.push(`${minRooms}–${maxRooms} rum`);
-  }
-  if (minSize != null && maxSize != null && maxSize > 0 && minSize !== maxSize) {
-    parts.push(`${Math.round(minSize)}–${Math.round(maxSize)} m²`);
-  }
-  return parts.join(' · ') || null;
-});
+const priceRange = computed(() => typePriceRange(props.objectType));
+const sizeRange = computed(() => typeSizeRange(props.objectType));
 </script>
 
 <template>
   <header class="type-header">
     <div class="type-icon" aria-hidden="true">{{ typeIcon(objectType.typeId) }}</div>
     <div class="type-body">
-      <span class="kicker">Boendetyp</span>
+      <span class="kicker">Property type</span>
       <h1 class="display type-title">{{ objectType.displayName ?? objectType.typeId }}<span class="dot"></span></h1>
       <p v-if="objectType.description" class="type-desc">{{ objectType.description }}</p>
-      <dl v-if="objectType.numberOfMarketObjects != null || priceRange || sizeRange" class="type-facts">
-        <div v-if="objectType.numberOfMarketObjects != null" class="fact-row">
-          <dt>Antal objekt</dt>
-          <dd>{{ objectType.numberOfMarketObjects.toLocaleString('sv-SE') }}</dd>
+      <dl class="type-facts">
+        <div class="fact-row">
+          <dt>Active listings</dt>
+          <dd>{{ activeCount.toLocaleString('sv-SE') }}</dd>
         </div>
         <div v-if="priceRange" class="fact-row">
-          <dt>Prisintervall</dt>
+          <dt>Price range</dt>
           <dd>{{ priceRange }}</dd>
         </div>
         <div v-if="sizeRange" class="fact-row">
-          <dt>Storlek</dt>
+          <dt>Size</dt>
           <dd>{{ sizeRange }}</dd>
         </div>
       </dl>
@@ -60,7 +39,7 @@ const sizeRange = computed(() => {
 <style scoped>
 .type-header {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 24px;
   align-items: start;
   padding-top: 24px;
@@ -79,7 +58,7 @@ const sizeRange = computed(() => {
 }
 
 .type-title {
-  font-size: clamp(40px, 6vw, 80px);
+  font-size: clamp(36px, 8vw, 80px);
   line-height: 0.92;
   margin: 8px 0 0;
 }
@@ -125,7 +104,7 @@ const sizeRange = computed(() => {
 
 @media (max-width: 600px) {
   .type-header {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .type-icon {
     font-size: 40px;

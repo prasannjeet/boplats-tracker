@@ -8,6 +8,8 @@ export interface ObjectType {
   maxRooms: number | null;
   minSize: number | null;
   maxSize: number | null;
+  // Upstream always reports 0 here. Do not display it: count active listings
+  // per type from the loaded houses instead (useHouses().countByType).
   numberOfMarketObjects: number | null;
   lastSyncedAt: string | null;
 }
