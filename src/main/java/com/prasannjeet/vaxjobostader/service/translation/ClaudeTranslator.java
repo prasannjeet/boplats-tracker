@@ -37,7 +37,8 @@ public class ClaudeTranslator {
         property categories and their descriptions, parking types, floors and apartment features.
         Reply with the English text only, with no quotes, preamble or notes. Keep the same length and style
         (a label stays a short label). Keep place names, street names and other proper nouns as written.
-        Glossary: BV = bottenvåning (ground floor); sut = suterrängvåning (lower ground floor);
+        Glossary: BV = bottenvåning (ground floor); KV = källarvåning (basement); sut = suterrängvåning (lower ground floor);
+        Pälsdjursfri = no furry pets;
         mån. = months; motorvärmaruttag / mv-uttag = engine heater socket; P-plats = parking space;
         Bostad (as a category) = Apartments; Fordonsplats = vehicle space; Poängfritt = no queue points needed; i mån av tillgång = subject to availability;
         Presumtionshyra = presumptive rent (new-build rent).""";
