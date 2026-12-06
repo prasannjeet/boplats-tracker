@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prasannjeet.vaxjobostader.config.AppConfig;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -21,6 +22,7 @@ import java.time.Duration;
  * inserts a sleep when needed.
  */
 @Component
+@Order(2)
 @Slf4j
 public class NominatimGeocodingProvider implements GeocodingProvider {
 

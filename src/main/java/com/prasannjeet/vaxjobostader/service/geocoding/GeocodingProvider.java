@@ -12,5 +12,10 @@ public interface GeocodingProvider {
      */
     String name();
 
+    /** False when the provider is not configured (e.g. no API key); it is then skipped. */
+    default boolean isEnabled() {
+        return true;
+    }
+
     GeocodeOutcome geocode(String address);
 }

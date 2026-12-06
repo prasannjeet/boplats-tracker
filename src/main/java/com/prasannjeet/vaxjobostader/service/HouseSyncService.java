@@ -2,6 +2,7 @@ package com.prasannjeet.vaxjobostader.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prasannjeet.vaxjobostader.client.ListingUnavailableException;
 import com.prasannjeet.vaxjobostader.client.VaxjobostaderClient;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseDetail;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseFiles;
@@ -18,6 +19,8 @@ import com.prasannjeet.vaxjobostader.jpa.HouseRepository;
 import com.prasannjeet.vaxjobostader.jpa.ObjectType;
 import com.prasannjeet.vaxjobostader.jpa.ObjectTypeRepository;
 import com.prasannjeet.vaxjobostader.service.geocoding.AddressGeocodeService;
+import com.prasannjeet.vaxjobostader.service.geocoding.GeocodeQuery;
+import com.prasannjeet.vaxjobostader.service.translation.DescriptionTranslationService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -62,6 +65,7 @@ public class HouseSyncService {
     private final ObjectMapper objectMapper;
     private final AddressGeocodeService addressGeocodeService;
     private final ObjectTypeRepository objectTypeRepository;
+    private final DescriptionTranslationService descriptionTranslationService;
 
     // Self-reference through the Spring proxy so @Transactional applies when
     // the scheduled tick calls back into the service. A plain this.method()
@@ -139,6 +143,10 @@ public class HouseSyncService {
 
                     house.setId(item.id());
                     house.setLocalId(item.localId());
+                        if (!Objects.equals(house.getDescription(), item.description())) {
+                        // A changed text needs a fresh translation on the next detail refresh.
+                        house.setDescriptionEn(null);
+                    }
                     house.setDescription(item.description());
                     house.setAvailableFrom(availableFrom);
                     // Revive an ended row only while its stored deadline is still open.
@@ -146,9 +154,11 @@ public class HouseSyncService {
                     // them made the sweep re-end them with a fresh end_date every day,
                     // destroying the historical end date (confirmed in prod: 1438 rows
                     // had drifted). New rows and rows without a fetched deadline are
-                    // unaffected (deadline == null).
+                    // unaffected (deadline == null). Rows Momentum already declared gone
+                    // stay ended: the list keeps showing ads it no longer serves.
                     Date deadline = house.getApplicationDeadline();
-                    if (deadline == null || deadline.after(now)) {
+                    boolean goneUpstream = house.getUnavailableAt() != null;
+                    if (!goneUpstream && (deadline == null || deadline.after(now))) {
                         house.setEndDate(null);
                     }
                     house.setType(item.type());
@@ -246,6 +256,11 @@ public class HouseSyncService {
 
     @Transactional
     public void syncOneHouseDetail() {
+        // End expired listings first, so they are never picked below. Momentum
+        // stops serving an ad once its deadline passes, and waiting for the
+        // daily list sweep would mean a day of pointless failing requests.
+        houseRepository.markPastDeadlineEnded(LocalDate.now(), new Date());
+
         Instant cutoff = Instant.now().minus(appConfig.getDetailRefreshIntervalHours(), ChronoUnit.HOURS);
         List<House> batch = houseRepository.findHousesNeedingDetailRefresh(
             cutoff, PageRequest.of(0, 1)
@@ -263,7 +278,14 @@ public class HouseSyncService {
                 log.warn("Null detail response for house {}.", house.getId());
             } else {
                 applyDetailToHouse(house, detail);
+                translateDescriptionIfNeeded(house);
             }
+        } catch (ListingUnavailableException e) {
+            // Permanent: the ad was withdrawn upstream. End it now rather than
+            // retrying every cycle until the list sync notices it is gone.
+            house.setEndDate(Date.from(fetchedAt));
+            house.setUnavailableAt(fetchedAt);
+            log.info("Ending house {}: {}", house.getId(), e.getMessage());
         } catch (Exception e) {
             // Transient and self-healing: the finally block advances the
             // timestamp, so this house simply retries next cycle. Not an ERROR.
@@ -330,12 +352,19 @@ public class HouseSyncService {
         if (detail.application() != null) {
             house.setApplicationDeadline(detail.application().openTo());
         }
+        // The list endpoint omits price for some types (all parking), so the
+        // detail price is authoritative whenever it is present.
+        if (detail.pricing() != null && detail.pricing().price() != null) {
+            house.setRent(detail.pricing().price());
+        }
         if (detail.files() != null) {
-            replaceImages(house.getId(), detail.files().locationImage());
+            List<HouseFiles.HouseImage> images = detail.files().locationImage() == null
+                ? null
+                : detail.files().locationImage().stream().filter(img -> hasFileId(img.address())).toList();
+            replaceImages(house.getId(), images);
             replaceFloorplans(house.getId(), detail.files().floorplan());
-            if (detail.files().locationImage() != null
-                    && !detail.files().locationImage().isEmpty()) {
-                house.setImageUrl(detail.files().locationImage().get(0).address());
+            if (images != null && !images.isEmpty()) {
+                house.setImageUrl(images.get(0).address());
             }
         }
         // Sticky: only overwrite when the API actually returns a value.
@@ -353,6 +382,12 @@ public class HouseSyncService {
         geocodeIfChanged(house);
     }
 
+    /** One model call per distinct description, shared via the translation cache. */
+    private void translateDescriptionIfNeeded(House house) {
+        if (house.getDescriptionEn() != null) return;
+        descriptionTranslationService.toEnglish(house.getDescription()).ifPresent(house::setDescriptionEn);
+    }
+
     /**
      * Resolves coordinates for the house's current address, but only when
      * the address is new or has changed. Re-listings of the same building
@@ -362,8 +397,8 @@ public class HouseSyncService {
     private void geocodeIfChanged(House house) {
         if (!appConfig.getGeocoding().isEnabled()) return;
 
-        String current = house.getCompleteAddress();
-        if (current == null || current.isBlank()) return;
+        String current = GeocodeQuery.forHouse(house).orElse(null);
+        if (current == null) return;
 
         boolean alreadyResolved = current.equals(house.getGeocodedAddress())
             && house.getLatitude() != null
@@ -376,6 +411,14 @@ public class HouseSyncService {
             house.setGeocodedAddress(current);
             house.setGeocodedAt(Instant.now());
         });
+    }
+
+    /**
+     * Momentum lists placeholder images whose address ends at ".../files/"
+     * with no file id; those URLs never resolve, so they are dropped.
+     */
+    private static boolean hasFileId(String address) {
+        return address != null && !address.isBlank() && !address.endsWith("/");
     }
 
     private void replaceImages(String houseExternalId, List<HouseFiles.HouseImage> apiImages) {

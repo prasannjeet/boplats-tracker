@@ -7,7 +7,9 @@ import com.prasannjeet.vaxjobostader.jpa.HouseImage;
 import com.prasannjeet.vaxjobostader.jpa.HouseImageRepository;
 import com.prasannjeet.vaxjobostader.jpa.HouseRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -38,6 +40,17 @@ public class HouseController {
             : houseRepository.findAllDisplayable(startOfToday());
         attachImagesAndFloorplans(houses);
         return houses;
+    }
+
+    /** One listing, active or ended, for deep links to a listing the default list no longer includes. */
+    @GetMapping("/{internalId}")
+    public ResponseEntity<House> one(@PathVariable Long internalId) {
+        return houseRepository.findById(internalId)
+            .map(house -> {
+                attachImagesAndFloorplans(List.of(house));
+                return ResponseEntity.ok(house);
+            })
+            .orElse(ResponseEntity.notFound().build());
     }
 
     private Date startOfToday() {

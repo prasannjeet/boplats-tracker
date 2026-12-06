@@ -21,5 +21,6 @@
     <include file="db/changelog/house/house-type-columns.xml" relativeToChangelogFile="true"/>
     <include file="db/changelog/house/object-type-table.xml" relativeToChangelogFile="true"/>
     <include file="db/changelog/house/repair-end-date-drift.xml" relativeToChangelogFile="true"/>
+    <include file="db/changelog/house/audit-fixes-2026-12.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

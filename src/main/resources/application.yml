@@ -38,3 +38,15 @@ appconfig:
     baseUrl: ${GEOCODING_BASE_URL:https://nominatim.openstreetmap.org}
     userAgent: ${GEOCODING_USER_AGENT:boplats-tracker/1.0}
     rateLimitMs: ${GEOCODING_RATE_LIMIT_MS:1100}
+    google:
+      apiKey: ${GOOGLE_GEOCODING_API_KEY:}
+  translation:
+    anthropicApiKey: ${ANTHROPIC_API_KEY:}
+    model: ${TRANSLATION_MODEL:claude-haiku-5-5}
+  map:
+    apiKey: ${CARTO_API_KEY:}
+  alerts:
+    telegramBotToken: ${TELEGRAM_BOT_TOKEN:}
+    telegramChatId: ${TELEGRAM_CHAT_ID:}
+    environment: ${ALERTS_ENVIRONMENT:}
+    detailStallHours: ${DETAIL_STALL_ALERT_HOURS:24}

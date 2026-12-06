@@ -17,10 +17,11 @@ public interface HouseRepository extends JpaRepository<House, Long> {
 
     List<House> findAllByEndDateIsNull();
 
+    /** Listings the site shows: not ended, and not past their deadline. */
     @Query("""
         SELECT h FROM House h
-        WHERE h.applicationDeadline IS NULL
-        OR h.applicationDeadline >= :startOfToday
+        WHERE h.endDate IS NULL
+        AND (h.applicationDeadline IS NULL OR h.applicationDeadline >= :startOfToday)
         """)
     List<House> findAllDisplayable(@Param("startOfToday") Date startOfToday);
 
@@ -31,6 +32,10 @@ public interface HouseRepository extends JpaRepository<House, Long> {
     List<House> findAllByExternalIds(@Param("externalIds") Collection<String> externalIds);
 
     long countByEndDateIsNull();
+
+    /** Oldest detail refresh among active listings; null when none is active or none fetched yet. */
+    @Query("SELECT MIN(h.lastDetailFetchedAt) FROM House h WHERE h.endDate IS NULL")
+    Instant findOldestActiveDetailFetch();
 
     List<House> findAllByRentBetweenAndAreaBetweenAndRoomsBetweenAndEndDateIsNull(
         Double minRent, Double maxRent, Double minArea, Double maxArea, Integer minRooms, Integer maxRooms
@@ -45,14 +50,15 @@ public interface HouseRepository extends JpaRepository<House, Long> {
     List<House> findHousesNeedingDetailRefresh(@Param("cutoff") Instant cutoff, Pageable pageable);
 
     /**
-     * Internal IDs of houses that have an address but no coordinates yet.
-     * Used by the one-shot geocode backfill to catch rows that were
-     * inserted before geocoding was wired into the sync.
+     * Internal IDs of active houses with something to geocode (a complete
+     * address, or at least a street) but no coordinates yet. Used by the
+     * startup geocode backfill. Ended rows are skipped: they are not shown.
      */
     @Query("""
         SELECT h.internalId FROM House h
-        WHERE h.completeAddress IS NOT NULL
-        AND h.completeAddress <> ''
+        WHERE h.endDate IS NULL
+        AND ((h.completeAddress IS NOT NULL AND h.completeAddress <> '')
+             OR (h.street IS NOT NULL AND h.street <> ''))
         AND (h.latitude IS NULL OR h.longitude IS NULL)
         """)
     List<Long> findInternalIdsNeedingGeocode();

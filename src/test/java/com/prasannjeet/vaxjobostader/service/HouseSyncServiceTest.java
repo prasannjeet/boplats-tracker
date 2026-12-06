@@ -1,7 +1,9 @@
 package com.prasannjeet.vaxjobostader.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.prasannjeet.vaxjobostader.client.ListingUnavailableException;
 import com.prasannjeet.vaxjobostader.client.VaxjobostaderClient;
+import com.prasannjeet.vaxjobostader.client.dto.house.HouseFiles;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseAvailability;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseDetail;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseIncluded;
@@ -18,15 +20,18 @@ import com.prasannjeet.vaxjobostader.jpa.HouseRepository;
 import com.prasannjeet.vaxjobostader.jpa.ObjectType;
 import com.prasannjeet.vaxjobostader.jpa.ObjectTypeRepository;
 import com.prasannjeet.vaxjobostader.service.geocoding.AddressGeocodeService;
+import com.prasannjeet.vaxjobostader.service.translation.DescriptionTranslationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.scheduling.TaskScheduler;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -40,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -56,6 +62,7 @@ class HouseSyncServiceTest {
     @Mock TaskScheduler taskScheduler;
     @Mock AddressGeocodeService addressGeocodeService;
     @Mock ObjectTypeRepository objectTypeRepository;
+    @Mock DescriptionTranslationService translationService;
 
     AppConfig appConfig;
 
@@ -73,10 +80,135 @@ class HouseSyncServiceTest {
         service = new HouseSyncService(
             client, repository, imageRepository, floorplanRepository,
             appConfig, taskScheduler, new ObjectMapper(), addressGeocodeService,
-            objectTypeRepository
+            objectTypeRepository, translationService
         );
         // syncHouseList() always calls getTypeMetadata; return null by default to skip saving.
         lenient().when(client.getTypeMetadata(any())).thenReturn(null);
+    }
+
+    // -------- Detail tick: expired and withdrawn listings --------
+
+    @Test
+    void detailTick_endsPastDeadlineRowsBeforePickingNextHouse() {
+        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of());
+
+        service.syncOneHouseDetail();
+
+        InOrder order = inOrder(repository);
+        order.verify(repository).markPastDeadlineEnded(any(), any());
+        order.verify(repository).findHousesNeedingDetailRefresh(any(), any());
+    }
+
+    @Test
+    void detailTick_endsListingWhenUpstreamSaysUnavailable() throws Exception {
+        House h = house("gone", date(2027, 3, 1));
+        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("gone")).thenThrow(new ListingUnavailableException("gone", 400));
+
+        service.syncOneHouseDetail();
+
+        assertThat(h.getEndDate()).isNotNull();
+        verify(repository).save(h);
+    }
+
+    @Test
+    void listSync_doesNotReviveListingThatUpstreamSaidIsGone() throws Exception {
+        Date af = date(2027, 3, 1);
+        House h = house("gone", af);
+        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("gone")).thenThrow(new ListingUnavailableException("gone", 400));
+        service.syncOneHouseDetail();
+        Date endedAt = h.getEndDate();
+
+        // Momentum keeps the ad in the list even though it no longer serves it.
+        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("gone", af)));
+        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
+        when(repository.findAllByExternalIds(any())).thenReturn(List.of(h));
+        service.syncHouseList();
+
+        assertThat(h.getEndDate()).isEqualTo(endedAt);
+    }
+
+    @Test
+    void detailTick_transientFailureKeepsListingActive() throws Exception {
+        House h = house("flaky", date(2027, 3, 1));
+        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("flaky")).thenThrow(new IOException("HTTP connect timed out"));
+
+        service.syncOneHouseDetail();
+
+        assertThat(h.getEndDate()).isNull();
+        assertThat(h.getLastDetailFetchedAt()).isNotNull();
+    }
+
+    // -------- Detail tick: translation --------
+
+    @Test
+    void detailTick_translatesDescriptionOnce() throws Exception {
+        House h = house("t", date(2027, 3, 1));
+        h.setDescription("Ljus trea med balkong.");
+        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("t")).thenReturn(detailWith(null, null));
+        when(translationService.toEnglish("Ljus trea med balkong.")).thenReturn(Optional.of("Bright three-room flat with balcony."));
+
+        service.syncOneHouseDetail();
+        assertThat(h.getDescriptionEn()).isEqualTo("Bright three-room flat with balcony.");
+
+        service.syncOneHouseDetail();
+        verify(translationService, times(1)).toEnglish(any());
+    }
+
+    @Test
+    void listSync_clearsTranslationWhenDescriptionChanges() throws Exception {
+        Date af = date(2027, 3, 1);
+        House existing = house("x", af);
+        existing.setDescription("gammal text");
+        existing.setDescriptionEn("old text");
+        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("x", af)));
+        when(repository.findAllByEndDateIsNull()).thenReturn(List.of(existing));
+        when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
+
+        service.syncHouseList();
+
+        assertThat(existing.getDescriptionEn()).isNull();
+    }
+
+    // -------- Detail apply: price and images --------
+
+    @Test
+    void detailApply_setsRentFromPricing() throws Exception {
+        House h = new House();
+        invokeApplyDetail(h, detailWith(new HousePricing(240.06), null));
+
+        assertThat(h.getRent()).isEqualTo(240.06);
+    }
+
+    @Test
+    void detailApply_keepsExistingRentWhenDetailHasNoPrice() throws Exception {
+        House h = new House();
+        h.setRent(5000.0);
+        invokeApplyDetail(h, detailWith(null, null));
+
+        assertThat(h.getRent()).isEqualTo(5000.0);
+    }
+
+    @Test
+    void detailApply_skipsImagePlaceholdersWithoutFileId() throws Exception {
+        String base = "https://example.com/objects/abc";
+        HouseFiles files = new HouseFiles(List.of(
+            new HouseFiles.HouseImage("Bild A", null, base + "/files/", "building"),
+            new HouseFiles.HouseImage("Bild B", "image/jpeg", base + "/images/566031", "building")
+        ), List.of());
+        House h = new House();
+        h.setId("abc");
+
+        invokeApplyDetail(h, detailWith(null, files));
+
+        assertThat(h.getImageUrl()).isEqualTo(base + "/images/566031");
+        ArgumentCaptor<List<com.prasannjeet.vaxjobostader.jpa.HouseImage>> saved = listCaptor();
+        verify(imageRepository).saveAll(saved.capture());
+        assertThat(saved.getValue()).extracting(com.prasannjeet.vaxjobostader.jpa.HouseImage::getAddress)
+            .containsExactly(base + "/images/566031");
     }
 
     // -------- Sticky queue points --------
@@ -523,6 +655,16 @@ class HouseSyncServiceTest {
             null, null, null,
             null, null, null, null, null, null,
             qp,
+            null
+        );
+    }
+
+    private static HouseDetail detailWith(HousePricing pricing, HouseFiles files) {
+        return new HouseDetail(
+            null, null, null, null, null,
+            null, null, null,
+            pricing, null, null, null, null, files,
+            null,
             null
         );
     }

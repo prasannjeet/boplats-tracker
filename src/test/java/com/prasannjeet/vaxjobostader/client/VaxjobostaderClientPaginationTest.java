@@ -127,4 +127,41 @@ class VaxjobostaderClientPaginationTest {
         sb.append("]}");
         return sb.toString();
     }
+
+    // -------- Detail fetch: unavailable listings --------
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getPropertyDetail_400NotAvailable_throwsListingUnavailable() throws Exception {
+        when(httpResponse.statusCode()).thenReturn(400);
+        when(httpResponse.body()).thenReturn("""
+            {"error":{"message":"Ett oväntat fel","code":"MachineErrorException","subcode":"NotAvailable","debug":"Ad not available"}}""");
+        when(httpClient.send(any(HttpRequest.class), any())).thenReturn(httpResponse);
+
+        assertThatThrownBy(() -> client.getPropertyDetail("gone"))
+            .isInstanceOf(ListingUnavailableException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getPropertyDetail_404_throwsListingUnavailable() throws Exception {
+        when(httpResponse.statusCode()).thenReturn(404);
+        when(httpClient.send(any(HttpRequest.class), any())).thenReturn(httpResponse);
+
+        assertThatThrownBy(() -> client.getPropertyDetail("gone"))
+            .isInstanceOf(ListingUnavailableException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getPropertyDetail_other400_isTransientIOException() throws Exception {
+        when(httpResponse.statusCode()).thenReturn(400);
+        when(httpResponse.body()).thenReturn("""
+            {"error":{"code":"ValidationException","subcode":"BadInput"}}""");
+        when(httpClient.send(any(HttpRequest.class), any())).thenReturn(httpResponse);
+
+        assertThatThrownBy(() -> client.getPropertyDetail("x"))
+            .isInstanceOf(IOException.class)
+            .isNotInstanceOf(ListingUnavailableException.class);
+    }
 }

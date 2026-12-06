@@ -58,6 +58,8 @@ public class VaxjobostaderClient {
     private HttpRequest.Builder getBaseRequestBuilder(URI uri) {
         return HttpRequest.newBuilder()
                 .uri(uri)
+                // A server that accepts but never answers must not hang the single sync thread.
+                .timeout(Duration.ofSeconds(30))
                 .header("X-Api-Key", this.apiKey)
                 .header("Accept", "application/json, text/plain, */*");
     }
@@ -112,10 +114,23 @@ public class VaxjobostaderClient {
         URI detailUri = URI.create(hostUri + "/" + id);
         HttpRequest request = getBaseRequestBuilder(detailUri).GET().build();
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IOException(
-                "Detail fetch for " + id + " returned HTTP " + response.statusCode());
+        int status = response.statusCode();
+        if (status == 200) {
+            return mapper.readValue(response.body(), HouseDetail.class);
         }
-        return mapper.readValue(response.body(), HouseDetail.class);
+        if (status == 404 || (status == 400 && isNotAvailable(response.body()))) {
+            throw new ListingUnavailableException(id, status);
+        }
+        throw new IOException("Detail fetch for " + id + " returned HTTP " + status);
+    }
+
+    /** Momentum's withdrawn-ad answer: {@code {"error":{"subcode":"NotAvailable", ...}}}. */
+    private boolean isNotAvailable(String body) {
+        if (body == null || body.isBlank()) return false;
+        try {
+            return "NotAvailable".equals(mapper.readTree(body).path("error").path("subcode").asText());
+        } catch (IOException e) {
+            return false;
+        }
     }
 }

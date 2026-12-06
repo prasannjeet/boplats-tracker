@@ -95,18 +95,19 @@ public class HouseGeocodeBackfillService implements ApplicationRunner {
     public boolean geocodeOne(Long internalId) {
         House house = houseRepository.findById(internalId).orElse(null);
         if (house == null) return false;
-        if (house.getCompleteAddress() == null || house.getCompleteAddress().isBlank()) return false;
+        String query = GeocodeQuery.forHouse(house).orElse(null);
+        if (query == null) return false;
         // Idempotent: another path may have filled it in between query and now.
         if (house.getLatitude() != null && house.getLongitude() != null
-                && house.getCompleteAddress().equals(house.getGeocodedAddress())) {
+                && query.equals(house.getGeocodedAddress())) {
             return true;
         }
 
-        return addressGeocodeService.resolve(house.getCompleteAddress())
+        return addressGeocodeService.resolve(query)
             .map(coords -> {
                 house.setLatitude(coords.latitude());
                 house.setLongitude(coords.longitude());
-                house.setGeocodedAddress(house.getCompleteAddress());
+                house.setGeocodedAddress(query);
                 house.setGeocodedAt(Instant.now());
                 houseRepository.save(house);
                 return true;

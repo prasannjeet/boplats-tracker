@@ -32,6 +32,12 @@
   </properties>
   <dependencies>
     <dependency>
+      <!-- Claude API: one-time English translation of listing descriptions. -->
+      <groupId>com.anthropic</groupId>
+      <artifactId>anthropic-java</artifactId>
+      <version>3.16.0</version>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
       <version>${springboot.version}</version>

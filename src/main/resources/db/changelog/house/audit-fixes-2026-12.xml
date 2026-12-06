@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!-- English translations of listing descriptions (translated once per distinct text). -->
+
+    <changeSet id="house-add-description-en" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><columnExists tableName="house" columnName="description_en"/></not>
+        </preConditions>
+        <addColumn tableName="house">
+            <column name="description_en" type="TEXT"/>
+        </addColumn>
+    </changeSet>
+
+    <!-- Set when Momentum answers that an ad is gone; such rows are never revived by the list sync. -->
+    <changeSet id="house-add-unavailable-at" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><columnExists tableName="house" columnName="unavailable_at"/></not>
+        </preConditions>
+        <addColumn tableName="house">
+            <column name="unavailable_at" type="TIMESTAMP"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="description-translation-create-table" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="description_translation"/></not>
+        </preConditions>
+        <createTable tableName="description_translation">
+            <column name="source_sha256" type="CHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="translated_text" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="model" type="VARCHAR(100)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="translated_at" type="TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+
+    <!--
+        Google geocoding now runs before Nominatim. Addresses cached as
+        NOT_FOUND were only ever tried on Nominatim, so drop them once and
+        let both providers retry.
+    -->
+    <changeSet id="address-geocode-retry-not-found-with-google" author="prasannjeet">
+        <delete tableName="address_geocode">
+            <where>status = 'NOT_FOUND'</where>
+        </delete>
+    </changeSet>
+
+    <!--
+        Momentum lists placeholder images whose address ends at ".../files/"
+        (no file id). The sync now skips them; remove the ones already stored.
+        Active listings get a valid image_url back on their next detail refresh.
+    -->
+    <changeSet id="drop-placeholder-image-urls" author="prasannjeet">
+        <delete tableName="house_image">
+            <where>address LIKE '%/files/'</where>
+        </delete>
+        <update tableName="house">
+            <column name="image_url" valueComputed="NULL"/>
+            <where>image_url LIKE '%/files/'</where>
+        </update>
+    </changeSet>
+
+</databaseChangeLog>

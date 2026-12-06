@@ -38,6 +38,10 @@ public class House {
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 
+    // English machine translation of `description`; null until translated.
+    @Column(name = "description_en", columnDefinition = "TEXT")
+    private String descriptionEn;
+
     @Column(name = "rent")
     private Double rent;
 
@@ -64,6 +68,11 @@ public class House {
 
     @Column(name = "queue_points")
     private Double queuePoints;
+
+    // When Momentum answered that this ad no longer exists (404 / NotAvailable).
+    // Such a row is never revived by the list sync, even if the list still shows it.
+    @Column(name = "unavailable_at")
+    private Instant unavailableAt;
 
     @Column(name = "last_detail_fetched_at")
     private Instant lastDetailFetchedAt;

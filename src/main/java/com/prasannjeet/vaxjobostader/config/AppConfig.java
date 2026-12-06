@@ -20,6 +20,35 @@ public class AppConfig {
     private String vxPrefixLink;
 
     private Geocoding geocoding = new Geocoding();
+    private Translation translation = new Translation();
+    private MapTiles map = new MapTiles();
+    private Alerts alerts = new Alerts();
+
+    @Data
+    public static class Translation {
+        // Empty key disables translation; the UI then shows the Swedish text.
+        private String anthropicApiKey;
+        private String model = "claude-haiku-5-5";
+    }
+
+    @Data
+    public static class MapTiles {
+        // Leaflet tile URL template served to the SPA via /api/config.
+        private String tileUrl = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+        // Carto basemap key, appended as ?key=... when set.
+        private String apiKey;
+    }
+
+    @Data
+    public static class Alerts {
+        // Telegram bot used for owner alerts; empty token disables alerts.
+        private String telegramBotToken;
+        private String telegramChatId;
+        // Shown in the alert text, e.g. "staging".
+        private String environment = "";
+        // Alert when an active listing's details are older than this.
+        private int detailStallHours = 24;
+    }
 
     @Data
     public static class Geocoding {
@@ -31,5 +60,14 @@ public class AppConfig {
         // Minimum gap between provider calls. Nominatim allows ~1 req/s;
         // 1100ms gives a small safety margin.
         private long rateLimitMs = 1100;
+
+        private Google google = new Google();
+
+        @Data
+        public static class Google {
+            // Empty key disables the provider; Nominatim then handles everything.
+            private String apiKey;
+            private String baseUrl = "https://maps.googleapis.com/maps/api/geocode/json";
+        }
     }
 }
