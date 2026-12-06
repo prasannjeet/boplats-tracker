@@ -289,8 +289,17 @@ export function sortHouses(houses: House[], sort: SortKey, now = Date.now()): Ho
   return arr;
 }
 
-function deadlineMs(h: House, fallback: number): number {
-  return h.applicationDeadline ? new Date(h.applicationDeadline).getTime() : fallback + 365 * 86400000;
+// Upcoming deadlines first, soonest first; then passed ones (still listed, so
+// about to be renewed), then listings without a deadline.
+function deadlineMs(h: House, now: number): number {
+  if (!h.applicationDeadline) return now + 3 * 365 * 86400000;
+  const t = new Date(h.applicationDeadline).getTime();
+  return t >= startOfDay(now) ? t : now + 365 * 86400000 + t / 1e6;
+}
+
+function startOfDay(now: number): number {
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
 function fetchedMs(h: House): number {
