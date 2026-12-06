@@ -1,6 +1,7 @@
 package com.prasannjeet.vaxjobostader.jpa;
 
 import com.fasterxml.jackson.annotation.JsonRawValue;
+import org.hibernate.annotations.DynamicUpdate;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -16,6 +17,9 @@ import java.util.List;
 @AllArgsConstructor
 @Getter
 @Setter
+// Writes only changed columns, so a concurrent writer (geocode backfill) cannot
+// restore stale sync fields from its older copy of the row.
+@DynamicUpdate
 @Entity
 @Table(name = "house")
 public class House {
@@ -69,10 +73,17 @@ public class House {
     @Column(name = "queue_points")
     private Double queuePoints;
 
-    // When Momentum answered that this ad no longer exists (404 / NotAvailable).
-    // Such a row is never revived by the list sync, even if the list still shows it.
+    // In the latest complete list snapshot. With unavailableAt, the only input to end_date.
+    @Column(name = "listed", nullable = false)
+    private boolean listed;
+
+    // Set when the detail endpoint answered NotAvailable/404; cleared by the next 200.
     @Column(name = "unavailable_at")
     private Instant unavailableAt;
+
+    // When the detail should next be fetched; null means now.
+    @Column(name = "detail_due_at")
+    private Instant detailDueAt;
 
     @Column(name = "last_detail_fetched_at")
     private Instant lastDetailFetchedAt;

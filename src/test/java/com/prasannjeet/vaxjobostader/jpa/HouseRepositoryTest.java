@@ -8,6 +8,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import org.springframework.data.domain.PageRequest;
+
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Date;
@@ -28,17 +31,25 @@ class HouseRepositoryTest {
     }
 
     @Test
-    void findAllDisplayable_excludesEndedRowsEvenWithoutDeadline() {
-        House active = save("active", null, null);
-        House openDeadline = save("open", daysFromToday(3), null);
-        save("ended-no-deadline", null, daysFromToday(-60));
-        save("ended-open-deadline", daysFromToday(3), daysFromToday(-1));
-        save("active-expired", daysFromToday(-2), null);
+    void findDueForDetail_onlyListedAndDue_neverFetchedFirst() {
+        Instant now = Instant.now();
+        House overdue = listed("overdue", now.minusSeconds(600));
+        House never = listed("never", null);
+        listed("later", now.plusSeconds(600));
+        House unlisted = save("unlisted", null, daysFromToday(-1));
+        unlisted.setDetailDueAt(now.minusSeconds(900));
+        repository.save(unlisted);
 
-        List<House> result = repository.findAllDisplayable(startOfToday());
+        List<House> due = repository.findDueForDetail(now, PageRequest.of(0, 10));
 
-        assertThat(result).extracting(House::getId)
-            .containsExactlyInAnyOrder(active.getId(), openDeadline.getId());
+        assertThat(due).extracting(House::getId).containsExactly(never.getId(), overdue.getId());
+    }
+
+    private House listed(String id, Instant dueAt) {
+        House h = save(id, null, null);
+        h.setListed(true);
+        h.setDetailDueAt(dueAt);
+        return repository.save(h);
     }
 
     @Test
@@ -73,9 +84,5 @@ class HouseRepositoryTest {
 
     private static Date daysFromToday(int days) {
         return Date.from(LocalDate.now().plusDays(days).atStartOfDay(ZoneId.systemDefault()).toInstant());
-    }
-
-    private static Date startOfToday() {
-        return daysFromToday(0);
     }
 }

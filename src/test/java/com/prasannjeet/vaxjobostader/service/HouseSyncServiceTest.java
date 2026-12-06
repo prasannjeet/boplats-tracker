@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.prasannjeet.vaxjobostader.client.ListingUnavailableException;
 import com.prasannjeet.vaxjobostader.client.VaxjobostaderClient;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseFiles;
+import com.prasannjeet.vaxjobostader.client.dto.house.HouseApplication;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseAvailability;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseDetail;
 import com.prasannjeet.vaxjobostader.client.dto.house.HouseIncluded;
@@ -30,10 +31,12 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Date;
@@ -50,6 +53,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -71,74 +75,112 @@ class HouseSyncServiceTest {
     @BeforeEach
     void setup() throws Exception {
         appConfig = new AppConfig();
-        appConfig.setListApiCacheDurationHours(24);
-        appConfig.setDetailRefreshIntervalHours(12);
-        appConfig.setDetailFetchMinDelaySeconds(30);
-        appConfig.setDetailFetchMaxDelaySeconds(1800);
-        appConfig.setDetailFetchIdleDelaySeconds(1800);
-        // re-create with the prepared appConfig
         service = new HouseSyncService(
             client, repository, imageRepository, floorplanRepository,
             appConfig, taskScheduler, new ObjectMapper(), addressGeocodeService,
             objectTypeRepository, translationService
         );
-        // syncHouseList() always calls getTypeMetadata; return null by default to skip saving.
+        ReflectionTestUtils.setField(service, "self", service);
+        // syncHouseList() fetches type metadata once a day; null skips saving.
         lenient().when(client.getTypeMetadata(any())).thenReturn(null);
+        lenient().when(repository.findAllByListedTrue()).thenReturn(List.of());
+        lenient().when(repository.findAllByExternalIds(any())).thenReturn(List.of());
     }
 
-    // -------- Detail tick: expired and withdrawn listings --------
+    // -------- Detail worker --------
 
     @Test
-    void detailTick_endsPastDeadlineRowsBeforePickingNextHouse() {
-        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of());
+    void detailTick_nothingDue_makesNoRequestAndPollsAtIdleDelay() {
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of());
 
-        service.syncOneHouseDetail();
+        service.runDetailTick();
 
-        InOrder order = inOrder(repository);
-        order.verify(repository).markPastDeadlineEnded(any(), any());
-        order.verify(repository).findHousesNeedingDetailRefresh(any(), any());
+        verifyNoInteractions(client);
+        assertNextTickIn(Duration.ofSeconds(60));
     }
 
     @Test
-    void detailTick_endsListingWhenUpstreamSaysUnavailable() throws Exception {
-        House h = house("gone", date(2027, 3, 1));
-        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+    void detailTick_afterAFetch_waitsTheMinimumGap() throws Exception {
+        House h = listedHouse("A", date(2027, 3, 1));
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("A")).thenReturn(detailWith(null, null));
+
+        service.runDetailTick();
+
+        assertNextTickIn(Duration.ofSeconds(15));
+    }
+
+    @Test
+    void detailTick_rowThatFailsToSave_isDeferredSoTheQueueMovesOn() throws Exception {
+        House h = listedHouse("bad", date(2027, 3, 1));
+        h.setInternalId(7L);
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("bad")).thenReturn(detailWith(null, null));
+        when(repository.save(h)).thenThrow(new RuntimeException("Data too long for column 'number'"));
+
+        service.runDetailTick();
+
+        verify(repository).deferDetail(org.mockito.ArgumentMatchers.eq(7L), any());
+    }
+
+    @Test
+    void detailTick_success_reopensAndSchedulesJustAfterDeadline() throws Exception {
+        House h = listedHouse("A", date(2027, 3, 1));
+        h.setUnavailableAt(Instant.now().minus(Duration.ofHours(3)));
+        h.setEndDate(new Date());
+        Date deadline = Date.from(Instant.now().plus(Duration.ofHours(5)));
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of(h));
+        when(client.getPropertyDetail("A")).thenReturn(detailWithDeadline(deadline));
+
+        assertThat(service.syncOneHouseDetail()).isTrue();
+
+        assertThat(h.getUnavailableAt()).isNull();
+        assertThat(h.getEndDate()).isNull();
+        assertThat(h.getLastDetailFetchedAt()).isNotNull();
+        assertThat(h.getDetailDueAt()).isEqualTo(deadline.toInstant().plus(Duration.ofMinutes(15)));
+    }
+
+    @Test
+    void detailTick_unavailable_endsListedRowAndRechecksLater() throws Exception {
+        House h = listedHouse("gone", date(2027, 3, 1));
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of(h));
         when(client.getPropertyDetail("gone")).thenThrow(new ListingUnavailableException("gone", 400));
 
         service.syncOneHouseDetail();
 
         assertThat(h.getEndDate()).isNotNull();
+        assertThat(h.getUnavailableAt()).isNotNull();
+        assertThat(h.getDetailDueAt()).isAfter(Instant.now().plus(Duration.ofMinutes(110)));
         verify(repository).save(h);
     }
 
     @Test
-    void listSync_doesNotReviveListingThatUpstreamSaidIsGone() throws Exception {
-        Date af = date(2027, 3, 1);
-        House h = house("gone", af);
-        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
-        when(client.getPropertyDetail("gone")).thenThrow(new ListingUnavailableException("gone", 400));
-        service.syncOneHouseDetail();
-        Date endedAt = h.getEndDate();
-
-        // Momentum keeps the ad in the list even though it no longer serves it.
-        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("gone", af)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
-        when(repository.findAllByExternalIds(any())).thenReturn(List.of(h));
-        service.syncHouseList();
-
-        assertThat(h.getEndDate()).isEqualTo(endedAt);
-    }
-
-    @Test
-    void detailTick_transientFailureKeepsListingActive() throws Exception {
-        House h = house("flaky", date(2027, 3, 1));
-        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+    void detailTick_transientFailureKeepsListingOpenAndRetries() throws Exception {
+        House h = listedHouse("flaky", date(2027, 3, 1));
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of(h));
         when(client.getPropertyDetail("flaky")).thenThrow(new IOException("HTTP connect timed out"));
 
         service.syncOneHouseDetail();
 
         assertThat(h.getEndDate()).isNull();
-        assertThat(h.getLastDetailFetchedAt()).isNotNull();
+        assertThat(h.getDetailDueAt()).isBetween(
+            Instant.now().plus(Duration.ofMinutes(14)), Instant.now().plus(Duration.ofMinutes(16)));
+    }
+
+    @Test
+    void nextDetailDue_isDeadlinePlusGraceCappedByMaxAge() {
+        Instant now = Instant.parse("2026-12-06T12:00:00Z");
+        Date inTwoHours = Date.from(now.plus(Duration.ofHours(2)));
+        Date inThreeDays = Date.from(now.plus(Duration.ofDays(3)));
+        Date year9999 = Date.from(Instant.parse("9999-12-31T00:00:00Z"));
+        Date passed = Date.from(now.minus(Duration.ofHours(5)));
+
+        assertThat(service.nextDetailDue(inTwoHours, now)).isEqualTo(now.plus(Duration.ofMinutes(135)));
+        assertThat(service.nextDetailDue(inThreeDays, now)).isEqualTo(now.plus(Duration.ofHours(24)));
+        assertThat(service.nextDetailDue(year9999, now)).isEqualTo(now.plus(Duration.ofHours(24)));
+        assertThat(service.nextDetailDue(null, now)).isEqualTo(now.plus(Duration.ofHours(24)));
+        // Still listed, deadline not renewed yet: look again in an hour, not in a loop.
+        assertThat(service.nextDetailDue(passed, now)).isEqualTo(now.plus(Duration.ofHours(1)));
     }
 
     // -------- Detail tick: translation --------
@@ -147,7 +189,7 @@ class HouseSyncServiceTest {
     void detailTick_translatesDescriptionOnce() throws Exception {
         House h = house("t", date(2027, 3, 1));
         h.setDescription("Ljus trea med balkong.");
-        when(repository.findHousesNeedingDetailRefresh(any(), any())).thenReturn(List.of(h));
+        when(repository.findDueForDetail(any(), any())).thenReturn(List.of(h));
         when(client.getPropertyDetail("t")).thenReturn(detailWith(null, null));
         when(translationService.toEnglish("Ljus trea med balkong.")).thenReturn(Optional.of("Bright three-room flat with balcony."));
 
@@ -159,18 +201,36 @@ class HouseSyncServiceTest {
     }
 
     @Test
-    void listSync_clearsTranslationWhenDescriptionChanges() throws Exception {
+    void listSync_descriptionChange_clearsTranslationAndMakesDetailDue() throws Exception {
         Date af = date(2027, 3, 1);
-        House existing = house("x", af);
+        House existing = listedHouse("x", af);
         existing.setDescription("gammal text");
         existing.setDescriptionEn("old text");
+        existing.setDetailDueAt(Instant.now().plus(Duration.ofHours(10)));
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("x", af)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of(existing));
         when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(existing));
 
         service.syncHouseList();
 
         assertThat(existing.getDescriptionEn()).isNull();
+        assertThat(existing.getDetailDueAt()).isNull();
+    }
+
+    @Test
+    void listSync_unchangedListedRow_keepsItsDetailSchedule() throws Exception {
+        Date af = date(2027, 3, 1);
+        House existing = listedHouse("x", af);
+        existing.setDescription("desc");
+        Instant due = Instant.now().plus(Duration.ofHours(10));
+        existing.setDetailDueAt(due);
+        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("x", af)));
+        when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(existing));
+
+        service.syncHouseList();
+
+        assertThat(existing.getDetailDueAt()).isEqualTo(due);
     }
 
     // -------- Detail apply: price and images --------
@@ -258,32 +318,27 @@ class HouseSyncServiceTest {
     // -------- Composite-key reconcile --------
 
     @Test
-    void reconcile_insertsNewListing() throws Exception {
+    void reconcile_insertsNewListingOpenAndDueNow() throws Exception {
         Date avail = date(2026, 6, 1);
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
-        when(repository.findAllByExternalIds(any())).thenReturn(List.of());
 
         service.syncHouseList();
 
-        ArgumentCaptor<List<House>> saved = listCaptor();
-        verify(repository, atLeastOnce()).saveAll(saved.capture());
-        House inserted = saved.getAllValues().stream()
-            .flatMap(List::stream).filter(h -> "A".equals(h.getId())).findFirst().orElseThrow();
-        assertThat(inserted.getId()).isEqualTo("A");
+        House inserted = savedHouse("A");
         assertThat(inserted.getAvailableFrom()).isEqualTo(avail);
+        assertThat(inserted.isListed()).isTrue();
         assertThat(inserted.getEndDate()).isNull();
+        assertThat(inserted.getDetailDueAt()).isNull();
     }
 
     @Test
-    void reconcile_updatesExistingActiveOnMatch() throws Exception {
+    void reconcile_updatesExistingListedRow() throws Exception {
         Date avail = date(2026, 6, 1);
-        House existing = house("A", avail);
+        House existing = listedHouse("A", avail);
         existing.setRent(100.0);
-
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail, 250.0)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of(existing));
         when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(existing));
 
         service.syncHouseList();
 
@@ -292,59 +347,30 @@ class HouseSyncServiceTest {
     }
 
     @Test
-    void reconcile_updatesExistingEndedOnMatchAndClearsEndDate() throws Exception {
+    void reconcile_reopensRowBackOnTheListAndFetchesItsDetail() throws Exception {
         Date avail = date(2026, 6, 1);
         House existing = house("A", avail);
         existing.setEndDate(date(2026, 6, 2));
-        existing.setRent(100.0);
-
+        existing.setDetailDueAt(Instant.now().plus(Duration.ofHours(10)));
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail, 250.0)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
         when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
 
         service.syncHouseList();
 
-        assertThat(existing.getRent()).isEqualTo(250.0);
         assertThat(existing.getEndDate()).isNull();
-
-        ArgumentCaptor<List<House>> saved = listCaptor();
-        verify(repository, atLeastOnce()).saveAll(saved.capture());
-        assertThat(saved.getAllValues().stream().flatMap(List::stream))
-            .contains(existing);
+        assertThat(existing.isListed()).isTrue();
+        assertThat(existing.getDetailDueAt()).isNull();
     }
 
     @Test
-    void reconcile_doesNotRevivePastDeadlineEndedRow() throws Exception {
+    void reconcile_reopensListedRowWhoseStoredDeadlinePassed() throws Exception {
+        // Vidingehem extends deadlines on the same listing; a stale stored
+        // deadline must never keep a listed row ended (790 rows hidden, Dec 2026).
         Date avail = date(2026, 6, 1);
-        Date pastDeadline = new Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30));
-        Date originalEnd = new Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(29));
         House existing = house("A", avail);
-        existing.setApplicationDeadline(pastDeadline);
-        existing.setEndDate(originalEnd);
-        existing.setRent(100.0);
-
+        existing.setApplicationDeadline(new Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)));
+        existing.setEndDate(new Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(29)));
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail, 250.0)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
-        when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
-
-        service.syncHouseList();
-
-        // Fields are still refreshed from the API...
-        assertThat(existing.getRent()).isEqualTo(250.0);
-        // ...but the historical end date must NOT be reset.
-        assertThat(existing.getEndDate()).isEqualTo(originalEnd);
-    }
-
-    @Test
-    void reconcile_revivesEndedRowWhoseDeadlineIsStillOpen() throws Exception {
-        Date avail = date(2026, 6, 1);
-        Date futureDeadline = new Date(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(30));
-        House existing = house("A", avail);
-        existing.setApplicationDeadline(futureDeadline);
-        existing.setEndDate(new Date(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)));
-
-        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail, 250.0)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
         when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
 
         service.syncHouseList();
@@ -353,16 +379,31 @@ class HouseSyncServiceTest {
     }
 
     @Test
-    void reconcile_endsActiveRowsMissingFromApi() throws Exception {
+    void reconcile_keepsRowEndedWhileDetailSaysUnavailable() throws Exception {
         Date avail = date(2026, 6, 1);
-        House gone = house("GONE", avail);
+        House existing = listedHouse("A", avail);
+        existing.setUnavailableAt(Instant.now().minus(Duration.ofMinutes(30)));
+        Date endedAt = date(2026, 12, 6);
+        existing.setEndDate(endedAt);
+        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail)));
+        when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(existing));
 
+        service.syncHouseList();
+
+        assertThat(existing.getEndDate()).isEqualTo(endedAt);
+    }
+
+    @Test
+    void reconcile_endsListedRowsMissingFromSnapshot() throws Exception {
+        Date avail = date(2026, 6, 1);
+        House gone = listedHouse("GONE", avail);
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("OTHER", avail)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of(gone));
-        when(repository.findAllByExternalIds(any())).thenReturn(List.of());
+        when(repository.findAllByListedTrue()).thenReturn(List.of(gone));
 
         service.syncHouseList();
 
+        assertThat(gone.isListed()).isFalse();
         assertThat(gone.getEndDate()).isNotNull();
     }
 
@@ -370,61 +411,92 @@ class HouseSyncServiceTest {
     void reconcile_sameIdDifferentAvailableFromIsNewRow() throws Exception {
         Date oldAvail = date(2024, 1, 1);
         Date newAvail = date(2026, 6, 1);
-        House existingActive = house("A", oldAvail);
-
+        House existingActive = listedHouse("A", oldAvail);
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", newAvail)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of(existingActive));
         when(repository.findAllByExternalIds(any())).thenReturn(List.of(existingActive));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(existingActive));
 
         service.syncHouseList();
 
-        // Old row gets ended (missing under its own (id, oldAvail) key)
         assertThat(existingActive.getEndDate()).isNotNull();
-
-        // saveAll should have been called with a fresh House for the new key
-        ArgumentCaptor<List<House>> saved = listCaptor();
-        verify(repository, atLeastOnce()).saveAll(saved.capture());
-        boolean newRowInserted = saved.getAllValues().stream().flatMap(List::stream)
-            .anyMatch(h -> h.getId().equals("A")
-                && h.getAvailableFrom().equals(newAvail)
-                && h != existingActive);
-        assertThat(newRowInserted).isTrue();
+        House inserted = savedHouse("A", h -> h != existingActive);
+        assertThat(inserted.getAvailableFrom()).isEqualTo(newAvail);
     }
 
     @Test
-    void reconcile_skipsItemsWithNullAvailableFrom() throws Exception {
+    void reconcile_itemWithoutAvailableFromLeavesItsIdsRowsAlone() throws Exception {
+        House sameId = listedHouse("BAD", date(2026, 6, 1));
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("BAD", null)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
-        when(repository.findAllByExternalIds(any())).thenReturn(List.of());
+        when(repository.findAllByListedTrue()).thenReturn(List.of(sameId));
 
         service.syncHouseList();
 
-        // Nothing valid to save; saveAll for the upsert list gets called with an empty list.
-        verify(repository, atLeastOnce()).saveAll(anyList());
+        assertThat(sameId.getEndDate()).isNull();
+        assertThat(sameId.isListed()).isTrue();
     }
 
+    // -------- Untrustworthy snapshots change nothing --------
+
     @Test
-    void reconcile_invokesPastDeadlineSweep() throws Exception {
-        Date avail = date(2026, 6, 1);
-        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
-        when(repository.findAllByExternalIds(any())).thenReturn(List.of());
+    void snapshot_failedFetchChangesNothing() throws Exception {
+        when(client.getAllPropertiesList()).thenThrow(new IOException("Incomplete list: got 25 of 50 items"));
 
         service.syncHouseList();
 
-        verify(repository, times(1)).markPastDeadlineEnded(any(LocalDate.class), any(Date.class));
+        verify(repository, never()).findAllByListedTrue();
+        verify(repository, never()).saveAll(anyList());
     }
 
     @Test
-    void reconcile_runsDeadlineSweepEvenWhenApiResponseEmpty() throws Exception {
+    void snapshot_emptyChangesNothing() throws Exception {
         when(client.getAllPropertiesList()).thenReturn(List.of());
 
         service.syncHouseList();
 
-        // Reconcile is skipped...
-        verify(repository, never()).findAllByEndDateIsNull();
-        // ...but the deadline sweep still runs, since DB state shouldn't depend on API health.
-        verify(repository, times(1)).markPastDeadlineEnded(any(LocalDate.class), any(Date.class));
+        verify(repository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void snapshot_duplicateIdsChangeNothing() throws Exception {
+        Date avail = date(2026, 6, 1);
+        when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail), listItem("A", avail)));
+
+        service.syncHouseList();
+
+        verify(repository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void snapshot_suddenShrinkMustRepeatBeforeRowsEnd() throws Exception {
+        Date avail = date(2026, 6, 1);
+        House x = listedHouse("X", avail);
+        when(repository.findAllByListedTrue()).thenReturn(List.of(x));
+        when(repository.findAllByExternalIds(any())).thenReturn(List.of(x));
+        List<HouseListItem> full = List.of(listItem("X", avail), listItem("B", avail), listItem("C", avail), listItem("D", avail));
+        List<HouseListItem> shrunk = List.of(listItem("B", avail));
+        when(client.getAllPropertiesList()).thenReturn(full, shrunk, shrunk);
+
+        service.syncHouseList();
+        service.syncHouseList();
+        assertThat(x.getEndDate()).as("first shrunk snapshot is not trusted").isNull();
+
+        service.syncHouseList();
+        assertThat(x.getEndDate()).as("confirmed by the next one").isNotNull();
+    }
+
+    @Test
+    void listSync_keepsDetailRentWhenListHasNoPrice() throws Exception {
+        Date avail = date(2026, 6, 1);
+        House parking = listedHouse("P1", avail);
+        parking.setRent(240.06);
+        when(client.getAllPropertiesList()).thenReturn(
+            List.of(listItemWithRentalObjectType("P1", avail, "parking", "Parkeringsplats")));
+        when(repository.findAllByExternalIds(any())).thenReturn(List.of(parking));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(parking));
+
+        service.syncHouseList();
+
+        assertThat(parking.getRent()).isEqualTo(240.06);
     }
 
     // -------- New fields from list item --------
@@ -433,7 +505,6 @@ class HouseSyncServiceTest {
     void listSync_setsQueueTypeFromListItem() throws Exception {
         Date avail = date(2026, 6, 1);
         when(client.getAllPropertiesList()).thenReturn(List.of(listItemWithQueueType("A", avail, "student")));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
         when(repository.findAllByExternalIds(any())).thenReturn(List.of());
 
         service.syncHouseList();
@@ -451,7 +522,6 @@ class HouseSyncServiceTest {
         when(client.getAllPropertiesList()).thenReturn(
             List.of(listItemWithRentalObjectType("P1", avail, "parking", "Parkeringsplats"))
         );
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
         when(repository.findAllByExternalIds(any())).thenReturn(List.of());
 
         service.syncHouseList();
@@ -470,7 +540,6 @@ class HouseSyncServiceTest {
         when(client.getAllPropertiesList()).thenReturn(
             List.of(listItemWithThumbnail("T1", avail, "f-565812"))
         );
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
         when(repository.findAllByExternalIds(any())).thenReturn(List.of());
 
         service.syncHouseList();
@@ -490,7 +559,7 @@ class HouseSyncServiceTest {
         when(client.getAllPropertiesList()).thenReturn(
             List.of(listItemWithThumbnail("E1", avail, "f-999999"))
         );
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of(existing));
+        when(repository.findAllByListedTrue()).thenReturn(List.of(existing));
         when(repository.findAllByExternalIds(any())).thenReturn(List.of(existing));
 
         service.syncHouseList();
@@ -502,7 +571,6 @@ class HouseSyncServiceTest {
     void listSync_syncsTypeMetadataForUniqueTypes() throws Exception {
         Date avail = date(2026, 6, 1);
         when(client.getAllPropertiesList()).thenReturn(List.of(listItem("A", avail)));
-        when(repository.findAllByEndDateIsNull()).thenReturn(List.of());
         when(repository.findAllByExternalIds(any())).thenReturn(List.of());
         ObjectTypeMetadata meta = new ObjectTypeMetadata(
             "Bostad", "Standard apartments", null, null, null,
@@ -512,7 +580,9 @@ class HouseSyncServiceTest {
         when(objectTypeRepository.findById("residential")).thenReturn(Optional.empty());
 
         service.syncHouseList();
+        service.syncHouseList(); // a second snapshot the same day does not refetch types
 
+        verify(client, times(1)).getTypeMetadata("residential");
         ArgumentCaptor<List<ObjectType>> savedTypes = ArgumentCaptor.forClass(List.class);
         verify(objectTypeRepository).saveAll(savedTypes.capture());
         assertThat(savedTypes.getValue()).hasSize(1);
@@ -578,47 +648,6 @@ class HouseSyncServiceTest {
         assertThat(h.getIncludedJson()).isNull();
     }
 
-    // -------- Adaptive delay --------
-
-    @Test
-    void delay_idleWhenNoActiveHouses() {
-        when(repository.countByEndDateIsNull()).thenReturn(0L);
-
-        Duration d = service.computeNextDelay();
-
-        assertThat(d).isEqualTo(Duration.ofSeconds(1800));
-    }
-
-    @Test
-    void delay_clampsToMaxWhenWindowOverActiveExceedsMax() {
-        // window = 12h = 43200s; with 1 active, raw = 43200, clamped to max=1800
-        when(repository.countByEndDateIsNull()).thenReturn(1L);
-
-        Duration d = service.computeNextDelay();
-
-        assertThat(d).isEqualTo(Duration.ofSeconds(1800));
-    }
-
-    @Test
-    void delay_clampsToMinWhenManyActive() {
-        // window=43200s / 100000 active = 0 raw → max(min, raw) = min
-        when(repository.countByEndDateIsNull()).thenReturn(100_000L);
-
-        Duration d = service.computeNextDelay();
-
-        assertThat(d).isEqualTo(Duration.ofSeconds(30));
-    }
-
-    @Test
-    void delay_proportionalInTheMiddle() {
-        // 12h / 50 active = 864s; within [30, 1800] so passes through.
-        when(repository.countByEndDateIsNull()).thenReturn(50L);
-
-        Duration d = service.computeNextDelay();
-
-        assertThat(d).isEqualTo(Duration.ofSeconds(864));
-    }
-
     // -------- Helpers --------
 
     private static HouseListItem listItem(String id, Date availableFrom) {
@@ -647,6 +676,40 @@ class HouseSyncServiceTest {
         h.setId(id);
         h.setAvailableFrom(availableFrom);
         return h;
+    }
+
+    private static House listedHouse(String id, Date availableFrom) {
+        House h = house(id, availableFrom);
+        h.setListed(true);
+        return h;
+    }
+
+    private House savedHouse(String id) {
+        return savedHouse(id, h -> true);
+    }
+
+    private House savedHouse(String id, java.util.function.Predicate<House> filter) {
+        ArgumentCaptor<List<House>> saved = listCaptor();
+        verify(repository, atLeastOnce()).saveAll(saved.capture());
+        return saved.getAllValues().stream().flatMap(List::stream)
+            .filter(h -> id.equals(h.getId())).filter(filter).findFirst().orElseThrow();
+    }
+
+    private void assertNextTickIn(Duration expected) {
+        ArgumentCaptor<Instant> at = ArgumentCaptor.forClass(Instant.class);
+        verify(taskScheduler).schedule(any(Runnable.class), at.capture());
+        assertThat(Duration.between(Instant.now(), at.getValue()))
+            .isBetween(expected.minusSeconds(2), expected);
+    }
+
+    private static HouseDetail detailWithDeadline(Date openTo) {
+        return new HouseDetail(
+            null, null, null, null, null,
+            null, null, null,
+            null, null, null, new HouseApplication(openTo), null, null,
+            null,
+            null
+        );
     }
 
     private static HouseDetail detailWithQueuePoints(Double qp) {

@@ -26,11 +26,10 @@ log:
 appconfig:
   vbUrl: ${VB_URL}
   vbApiKey: ${VB_API_KEY}
-  listApiCacheDurationHours: ${LIST_API_CACHE_DURATION_HOURS:24}
-  detailRefreshIntervalHours: ${DETAIL_REFRESH_INTERVAL_HOURS:12}
-  detailFetchMinDelaySeconds: ${DETAIL_FETCH_MIN_DELAY_SECONDS:30}
-  detailFetchMaxDelaySeconds: ${DETAIL_FETCH_MAX_DELAY_SECONDS:1800}
-  detailFetchIdleDelaySeconds: ${DETAIL_FETCH_IDLE_DELAY_SECONDS:1800}
+  listSyncIntervalMinutes: ${LIST_SYNC_INTERVAL_MINUTES:15}
+  detailMaxAgeHours: ${DETAIL_MAX_AGE_HOURS:24}
+  detailFetchMinDelaySeconds: ${DETAIL_FETCH_MIN_DELAY_SECONDS:15}
+  detailFetchIdleDelaySeconds: ${DETAIL_FETCH_IDLE_DELAY_SECONDS:60}
   slackWebhookUrl: ${SLACK_WEBHOOK_URL}
   vxPrefixLink: ${VX_PREFIX_LINK}
   geocoding:
@@ -49,4 +48,4 @@ appconfig:
     telegramBotToken: ${TELEGRAM_BOT_TOKEN:}
     telegramChatId: ${TELEGRAM_CHAT_ID:}
     environment: ${ALERTS_ENVIRONMENT:}
-    detailStallHours: ${DETAIL_STALL_ALERT_HOURS:24}
+    syncStallMinutes: ${SYNC_STALL_ALERT_MINUTES:60}

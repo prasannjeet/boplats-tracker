@@ -64,17 +64,38 @@ class VaxjobostaderClientPaginationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void getAllPropertiesList_multiPage_fetchesAllPagesAndCombines() throws Exception {
-        String page1 = buildPage(50, 25, 0);
-        String page2 = buildPage(50, 25, 25);
+    void getAllPropertiesList_pagesOnlyPastPageSize() throws Exception {
         when(httpResponse.statusCode()).thenReturn(200);
-        when(httpResponse.body()).thenReturn(page1, page2);
+        when(httpResponse.body()).thenReturn(buildPage(2500, 2000, 0), buildPage(2500, 500, 2000));
         when(httpClient.send(any(HttpRequest.class), any())).thenReturn(httpResponse);
 
-        List<HouseListItem> result = client.getAllPropertiesList();
-
-        assertThat(result).hasSize(50);
+        assertThat(client.getAllPropertiesList()).hasSize(2500);
         verify(httpClient, times(2)).send(any(), any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getAllPropertiesList_fewerItemsThanCount_throws() throws Exception {
+        // Server capped the page at 25, then ran dry before count was reached.
+        when(httpResponse.statusCode()).thenReturn(200);
+        when(httpResponse.body()).thenReturn(buildPage(50, 25, 0), "{\"count\":50,\"items\":[]}");
+        when(httpClient.send(any(HttpRequest.class), any())).thenReturn(httpResponse);
+
+        assertThatThrownBy(() -> client.getAllPropertiesList())
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("Incomplete list: got 25 of 50");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getAllPropertiesList_missingCount_throws() throws Exception {
+        when(httpResponse.statusCode()).thenReturn(200);
+        when(httpResponse.body()).thenReturn("{\"items\":[]}");
+        when(httpClient.send(any(HttpRequest.class), any())).thenReturn(httpResponse);
+
+        assertThatThrownBy(() -> client.getAllPropertiesList())
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("no count");
     }
 
     @Test

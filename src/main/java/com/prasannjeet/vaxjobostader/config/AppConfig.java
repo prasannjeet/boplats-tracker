@@ -11,11 +11,14 @@ public class AppConfig {
 
     private String vbUrl;
     private String vbApiKey;
-    private int listApiCacheDurationHours = 24;
-    private int detailRefreshIntervalHours = 12;
-    private int detailFetchMinDelaySeconds = 30;
-    private int detailFetchMaxDelaySeconds = 1800;
-    private int detailFetchIdleDelaySeconds = 1800;
+    // Full list snapshot: the only source of "open".
+    private int listSyncIntervalMinutes = 15;
+    // Detail refetch at the latest this long after the last one (applicant counts, cut-off).
+    private int detailMaxAgeHours = 24;
+    // Gap between detail requests, so a backlog never becomes a burst.
+    private int detailFetchMinDelaySeconds = 15;
+    // DB poll interval while no detail is due (no upstream call).
+    private int detailFetchIdleDelaySeconds = 60;
     private String slackWebhookUrl;
     private String vxPrefixLink;
 
@@ -46,8 +49,8 @@ public class AppConfig {
         private String telegramChatId;
         // Shown in the alert text, e.g. "staging".
         private String environment = "";
-        // Alert when an active listing's details are older than this.
-        private int detailStallHours = 24;
+        // Alert when the list snapshot or the detail worker has not run for this long.
+        private int syncStallMinutes = 60;
     }
 
     @Data

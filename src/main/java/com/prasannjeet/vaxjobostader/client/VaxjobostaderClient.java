@@ -24,8 +24,10 @@ import java.util.List;
 @Slf4j
 public class VaxjobostaderClient {
 
-    private static final int PAGE_SIZE = 25;
-    private static final long PAGE_FETCH_DELAY_MS = 200;
+    private static final int PAGE_SIZE = 2000;
+    // Paging guard: far above Vidingehem's ~1,000 listings.
+    private static final int MAX_ITEMS = 20_000;
+    private static final long PAGE_FETCH_DELAY_MS = 1000;
 
     private final ObjectMapper mapper;
     private final URI hostUri;
@@ -64,35 +66,38 @@ public class VaxjobostaderClient {
                 .header("Accept", "application/json, text/plain, */*");
     }
 
-    /** Fetches ALL property types (no type filter) via paginated limit/offset. */
+    /**
+     * Fetches the full list (every type). One request holds all of it today
+     * (~1,000 items, ~600 KB); paging only kicks in past PAGE_SIZE. The result
+     * is complete or an exception: count must be present and match, since a
+     * partial list would end every listing it misses.
+     */
     public List<HouseListItem> getAllPropertiesList() throws IOException, InterruptedException {
         List<HouseListItem> all = new ArrayList<>();
+        Integer total = null;
         int offset = 0;
-        int total = Integer.MAX_VALUE;
 
-        while (offset < total) {
+        do {
             URI pageUri = URI.create(hostUri + "?limit=" + PAGE_SIZE + "&offset=" + offset);
             HttpRequest request = getBaseRequestBuilder(pageUri).GET().build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
-                log.error("Failed to fetch list page at offset={}. Status: {}", offset, response.statusCode());
-                throw new IOException("Failed to fetch list from Momentum API at offset=" + offset);
+                throw new IOException("List fetch at offset=" + offset + " returned HTTP " + response.statusCode());
             }
             HouseListResponse page = mapper.readValue(response.body(), HouseListResponse.class);
+            if (page.count() == null) {
+                throw new IOException("List response at offset=" + offset + " has no count");
+            }
+            if (total == null) total = page.count();
             List<HouseListItem> items = page.items() != null ? page.items() : List.of();
+            if (items.isEmpty()) break;
             all.addAll(items);
-            if (total == Integer.MAX_VALUE) {
-                if (page.count() != null) {
-                    total = page.count();
-                } else {
-                    log.warn("API returned null count at offset={}; treating current page as final page", offset);
-                    total = offset + items.size();
-                }
-            }
-            offset += PAGE_SIZE;
-            if (!items.isEmpty() && offset < total) {
-                Thread.sleep(pageFetchDelayMs);
-            }
+            offset += items.size(); // by what came back, in case the server caps the page size
+            if (offset < total) Thread.sleep(pageFetchDelayMs);
+        } while (offset < total && offset < MAX_ITEMS);
+
+        if (all.size() != total) {
+            throw new IOException("Incomplete list: got " + all.size() + " of " + total + " items");
         }
         log.info("Fetched {} items from list API.", all.size());
         return all;

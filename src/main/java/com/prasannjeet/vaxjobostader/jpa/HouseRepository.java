@@ -6,24 +6,25 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.Collection;
-import java.util.Date;
 import java.util.List;
 
 public interface HouseRepository extends JpaRepository<House, Long> {
 
     List<House> findAllByEndDateIsNull();
 
-    /** Listings the site shows: not ended, and not past their deadline. */
-    @Query("""
-        SELECT h FROM House h
-        WHERE h.endDate IS NULL
-        AND (h.applicationDeadline IS NULL OR h.applicationDeadline >= :startOfToday)
-        """)
-    List<House> findAllDisplayable(@Param("startOfToday") Date startOfToday);
+    List<House> findAllByListedTrue();
+
+    long countByListedTrue();
+
+    /** Pushes one row's next detail fetch back, outside the failed tick's transaction. */
+    @Modifying
+    @Transactional
+    @Query("UPDATE House h SET h.detailDueAt = :dueAt WHERE h.internalId = :internalId")
+    int deferDetail(@Param("internalId") Long internalId, @Param("dueAt") Instant dueAt);
 
     @Query("""
         SELECT h FROM House h
@@ -31,23 +32,19 @@ public interface HouseRepository extends JpaRepository<House, Long> {
         """)
     List<House> findAllByExternalIds(@Param("externalIds") Collection<String> externalIds);
 
-    long countByEndDateIsNull();
-
-    /** Oldest detail refresh among active listings; null when none is active or none fetched yet. */
-    @Query("SELECT MIN(h.lastDetailFetchedAt) FROM House h WHERE h.endDate IS NULL")
-    Instant findOldestActiveDetailFetch();
 
     List<House> findAllByRentBetweenAndAreaBetweenAndRoomsBetweenAndEndDateIsNull(
         Double minRent, Double maxRent, Double minArea, Double maxArea, Integer minRooms, Integer maxRooms
     );
 
+    /** Listed rows whose detail is due (null due = now), most overdue first. */
     @Query("""
         SELECT h FROM House h
-        WHERE h.endDate IS NULL
-        AND (h.lastDetailFetchedAt IS NULL OR h.lastDetailFetchedAt < :cutoff)
-        ORDER BY h.lastDetailFetchedAt ASC NULLS FIRST
+        WHERE h.listed = true
+        AND (h.detailDueAt IS NULL OR h.detailDueAt <= :now)
+        ORDER BY h.detailDueAt ASC NULLS FIRST
         """)
-    List<House> findHousesNeedingDetailRefresh(@Param("cutoff") Instant cutoff, Pageable pageable);
+    List<House> findDueForDetail(@Param("now") Instant now, Pageable pageable);
 
     /**
      * Internal IDs of active houses with something to geocode (a complete
@@ -62,16 +59,6 @@ public interface HouseRepository extends JpaRepository<House, Long> {
         AND (h.latitude IS NULL OR h.longitude IS NULL)
         """)
     List<Long> findInternalIdsNeedingGeocode();
-
-    @Modifying
-    @Query("""
-        UPDATE House h
-        SET h.endDate = :endDate
-        WHERE h.endDate IS NULL
-        AND h.applicationDeadline IS NOT NULL
-        AND h.applicationDeadline < :now
-        """)
-    int markPastDeadlineEnded(@Param("endDate") LocalDate endDate, @Param("now") Date now);
 
     default List<House> findPreferredHomes(HomeSearchConfig config) {
         return findAllByRentBetweenAndAreaBetweenAndRoomsBetweenAndEndDateIsNull(

@@ -1,6 +1,6 @@
 import type { House } from '@/types/house';
 
-// Active listings only (no end date, deadline not passed).
+// Open listings only: what Momentum currently lists (no end date).
 export async function fetchHouses(): Promise<House[]> {
   const res = await fetch('/api/houses');
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

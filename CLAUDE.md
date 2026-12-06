@@ -14,12 +14,13 @@ mymvn test
 
 ## Architecture
 
-Two jobs in `HouseSyncService`:
+Two jobs in `HouseSyncService`. Design and evidence: Momentum's list is the only source of "open"; the application deadline is display data, never a status input (Vidingehem extends deadlines on the same listing every few days, so any deadline rule hides open ads: in Dec 2026 a deadline rule hid 790 of 1,026 open listings).
 
-- **`syncHouseList()`** — `@Scheduled` every `listApiCacheDurationHours` (default 24h). Fetches the full property list and reconciles it against the active rows; then sweeps any house whose `applicationDeadline` has passed and ends it. The order matters: reconcile-then-sweep means a listing that the API still returns past its deadline is matched (and updated) before being ended, instead of producing a duplicate row that violates the `(id, available_from)` unique constraint. The sweep runs unconditionally — even when the API hiccups and returns an empty response — because past-deadline rows shouldn't linger as active just because the API was unhealthy. Active rows missing from a healthy API response are marked with `end_date`.
-- **`syncHouseDetails()`** — self-rescheduling via `TaskScheduler` (no `@Scheduled`). After each detail fetch the next delay is recomputed as `detailRefreshIntervalHours / activeHouseCount`, clamped to `[detailFetchMinDelaySeconds, detailFetchMaxDelaySeconds]`. When no houses are active the loop polls every `detailFetchIdleDelaySeconds`. Each tick processes exactly one stale active house, so cadence is a consequence of workload rather than a magic constant.
+- **`syncHouseList()`**: `@Scheduled` every `listSyncIntervalMinutes` (15). Fetches the whole list in one request and refuses it unless `count` matches the items, ids are unique, it is non-empty, and it did not shrink by more than 25% (a shrink must repeat on the next snapshot). A trusted snapshot sets `listed` on every row it contains (inserting new `(id, availableFrom)` keys) and clears it on every other row. Rows that are new, back on the list, or whose description changed get `detail_due_at = null` (fetch now). Type metadata is refreshed at most daily.
+- **Status rule, `applyStatus`**: the only writer of `end_date`. Open = `listed` and `unavailable_at IS NULL`. Every snapshot and every detail fetch recomputes it, so any wrong state heals within one snapshot.
+- **Detail worker (`runDetailTick` → `syncOneHouseDetail`)**: self-rescheduling via `TaskScheduler`. Each tick fetches at most one listed row with `detail_due_at <= now` (null first), then waits `detailFetchMinDelaySeconds` (15) so a backlog drains one request at a time; when nothing is due it polls the DB every `detailFetchIdleDelaySeconds` (60) without calling Momentum. After a 200 the next fetch is due at deadline + 15 min, capped at `detailMaxAgeHours` (24, keeps applicant counts and the queue cut-off fresh); a deadline already past while still listed rechecks in 1 h; year-9999 deadlines fall back to the cap. 404 or 400 `NotAvailable` (`ListingUnavailableException`) sets `unavailable_at` (ends the row) and rechecks in 2 h while it is still listed; a later 200 clears it. Other failures retry in 15 min. Steady state is roughly 1,100 requests a day.
 
-Each detail tick first ends every row whose `applicationDeadline` has passed (Momentum stops serving those ads), so expired rows are never requested. A detail fetch answered with 404, or 400 with subcode `NotAvailable`, ends the row immediately (`ListingUnavailableException`); other failures are transient and retried next cycle. The detail price (`pricing.price`) overrides the list price, because the list omits it for parking. Image entries without a file id (address ending in `/files/`) are dropped.
+The detail price (`pricing.price`) overrides the list price, because the list omits it for parking; the list never overwrites a price with null. Image entries without a file id (address ending in `/files/`) are dropped.
 
 ### Geocoding
 
@@ -31,11 +32,11 @@ Descriptions arrive in Swedish. After a successful detail fetch, `DescriptionTra
 
 ### Alerts and health
 
-`DetailStallMonitor` checks hourly and sends one Telegram message per stall when the oldest active detail refresh is older than `DETAIL_STALL_ALERT_HOURS`. Coolify's healthcheck probes `/actuator/health` on port 8080.
+`SyncStallMonitor` runs every 10 minutes on its own scheduler thread and sends one Telegram message per stall when the last complete list snapshot, or the last detail-worker tick, is older than `SYNC_STALL_ALERT_MINUTES`. Coolify's healthcheck probes `/actuator/health` on port 8080.
 
 ### API
 
-`GET /api/houses` returns active listings only (not ended, deadline not passed). `GET /api/houses/{internalId}` returns one listing, ended or not, for deep links. `GET /api/config` serves runtime SPA settings (`mapTileUrl`), so keys stay in env vars and one image serves every environment.
+`GET /api/houses` returns open listings only (`end_date IS NULL`). `GET /api/houses/{internalId}` returns one listing, ended or not, for deep links. `GET /api/config` serves runtime SPA settings (`mapTileUrl`), so keys stay in env vars and one image serves every environment.
 
 ### Data model
 
@@ -57,17 +58,16 @@ Background and rationale for the current sync model: `docs/superpowers/specs/202
 | `VB_API_KEY` | — | API key header value |
 | `SLACK_WEBHOOK_URL` | — | Slack incoming webhook |
 | `VX_PREFIX_LINK` | — | URL prefix for property links in Slack messages |
-| `LIST_API_CACHE_DURATION_HOURS` | 24 | Hours between full list syncs |
-| `DETAIL_REFRESH_INTERVAL_HOURS` | 12 | Hours before a house's details are considered stale |
-| `DETAIL_FETCH_MIN_DELAY_SECONDS` | 30 | Lower bound on adaptive detail-fetch delay |
-| `DETAIL_FETCH_MAX_DELAY_SECONDS` | 1800 | Upper bound on adaptive detail-fetch delay |
-| `DETAIL_FETCH_IDLE_DELAY_SECONDS` | 1800 | Delay used when no houses are active |
+| `LIST_SYNC_INTERVAL_MINUTES` | 15 | Minutes between list snapshots |
+| `DETAIL_MAX_AGE_HOURS` | 24 | Longest a listed row's details go without a refetch |
+| `DETAIL_FETCH_MIN_DELAY_SECONDS` | 15 | Gap after each detail request |
+| `DETAIL_FETCH_IDLE_DELAY_SECONDS` | 60 | DB poll interval when no detail is due |
 | `CARTO_API_KEY` | (empty) | Carto basemap key, appended to the tile URL the SPA gets from `/api/config`. Without it tiles show an "API KEY REQUIRED" watermark |
 | `GOOGLE_GEOCODING_API_KEY` | (empty) | Enables Google geocoding, tried before Nominatim |
 | `ANTHROPIC_API_KEY` | (empty) | Enables English translation of descriptions (`claude-haiku-5-5`, override with `TRANSLATION_MODEL`) |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | (empty) | Owner alerts (detail-sync stall). Empty disables them |
 | `ALERTS_ENVIRONMENT` | (empty) | Label in alert text, e.g. `staging` |
-| `DETAIL_STALL_ALERT_HOURS` | 24 | Alert when an active listing's details are older than this |
+| `SYNC_STALL_ALERT_MINUTES` | 60 | Alert when the list snapshot or the detail worker has not run for this long |
 
 ## Legacy
 

@@ -32,17 +32,13 @@ class HouseControllerTest {
     @InjectMocks HouseController controller;
 
     @Test
-    void list_defaultsToApplicationDeadlineDisplayFilter() {
-        when(houseRepository.findAllDisplayable(any())).thenReturn(List.of());
+    void list_defaultsToOpenListings() {
+        when(houseRepository.findAllByEndDateIsNull()).thenReturn(List.of());
 
         controller.list(false);
 
-        ArgumentCaptor<Date> startOfToday = ArgumentCaptor.forClass(Date.class);
-        verify(houseRepository).findAllDisplayable(startOfToday.capture());
-        verify(houseRepository, never()).findAllByEndDateIsNull();
-
-        Date expected = Date.from(LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant());
-        assertThat(startOfToday.getValue()).isEqualTo(expected);
+        verify(houseRepository).findAllByEndDateIsNull();
+        verify(houseRepository, never()).findAll();
     }
 
     @Test
@@ -52,7 +48,6 @@ class HouseControllerTest {
         controller.list(true);
 
         verify(houseRepository).findAll();
-        verify(houseRepository, never()).findAllDisplayable(any());
         verify(houseRepository, never()).findAllByEndDateIsNull();
     }
 

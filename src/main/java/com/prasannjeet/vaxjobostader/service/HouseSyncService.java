@@ -37,11 +37,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -77,155 +78,191 @@ public class HouseSyncService {
 
     private final AtomicReference<ScheduledFuture<?>> nextDetailRun = new AtomicReference<>();
 
+    /** A snapshot this much smaller than the last one must repeat before it is trusted. */
+    private static final double MAX_UNCONFIRMED_SHRINK = 0.25;
+    /** Momentum renews or withdraws an ad at its deadline; look shortly after. */
+    static final Duration DEADLINE_GRACE = Duration.ofMinutes(15);
+    /** Still listed but the detail still shows the passed deadline: look again. */
+    static final Duration STALE_DEADLINE_RECHECK = Duration.ofHours(1);
+    /** Detail said NotAvailable while the list still shows the ad: look again. */
+    static final Duration UNAVAILABLE_RECHECK = Duration.ofHours(2);
+    static final Duration TRANSIENT_RETRY = Duration.ofMinutes(15);
+    private static final Duration TYPE_METADATA_INTERVAL = Duration.ofHours(24);
+
+    // Heartbeats for SyncStallMonitor. Start at boot so a sync that never succeeds still alerts.
+    private volatile Instant lastCompleteSnapshotAt = Instant.now();
+    private volatile Instant lastDetailTickAt = Instant.now();
+
+    // Only touched on the single sync thread.
+    private Long pickedForDetail;
+    private Integer lastSnapshotSize;
+    private boolean shrinkSeenOnce;
+    private Instant lastTypeMetadataSync;
+
     /**
-     * Reconciles the API listing with the database. Order matters:
-     * 1) reconcile API rows by the DB identity (id + available_from), even if
-     *    the matching row is currently ended
-     * 2) end active rows missing from the API response
-     * 3) end any house whose application deadline has passed
-     *
-     * Doing the deadline sweep AFTER the reconcile means a listing that is past
-     * its deadline but still present in the API response is matched (and updated)
-     * before being ended, instead of producing a duplicate row.
+     * Takes a complete snapshot of Momentum's list and derives every row's
+     * status from it: a row is open exactly when it is in the snapshot and its
+     * latest detail fetch did not say NotAvailable ({@link #applyStatus}). The
+     * stored deadline plays no part: Vidingehem extends deadlines on the same
+     * listing, so any deadline-based rule hides open ads. An untrustworthy
+     * snapshot (failed, empty, duplicated or suddenly much smaller) changes nothing.
      */
-    @Scheduled(fixedDelayString = "${appconfig.listApiCacheDurationHours:24}", timeUnit = TimeUnit.HOURS)
+    @Scheduled(fixedDelayString = "${appconfig.listSyncIntervalMinutes:15}", timeUnit = TimeUnit.MINUTES)
     @Transactional
     public void syncHouseList() {
-        log.info("Starting house list synchronization...");
-        Date now = new Date();
-        LocalDate today = LocalDate.now();
+        List<HouseListItem> apiItems;
         try {
-            List<HouseListItem> apiItems = vaxjobostaderClient.getAllPropertiesList();
-
-            int inserted = 0;
-            int updated = 0;
-            int skipped = 0;
-            int endedMissing = 0;
-
-            // Reconcile only when the API response is healthy. Otherwise we'd
-            // mark every active house ended just because the API hiccupped.
-            if (!apiItems.isEmpty()) {
-                List<House> active = houseRepository.findAllByEndDateIsNull();
-                Map<HouseKey, House> activeByKey = new HashMap<>(active.size());
-                for (House h : active) {
-                    activeByKey.put(HouseKey.of(h.getId(), h.getAvailableFrom()), h);
-                }
-
-                Set<String> apiExternalIds = new HashSet<>();
-                for (HouseListItem item : apiItems) {
-                    if (item.id() != null) {
-                        apiExternalIds.add(item.id());
-                    }
-                }
-
-                Map<HouseKey, House> existingByKey = new HashMap<>();
-                if (!apiExternalIds.isEmpty()) {
-                    for (House h : houseRepository.findAllByExternalIds(apiExternalIds)) {
-                        existingByKey.put(HouseKey.of(h.getId(), h.getAvailableFrom()), h);
-                    }
-                }
-
-                List<House> toSave = new ArrayList<>(apiItems.size());
-
-                for (HouseListItem item : apiItems) {
-                    Date availableFrom = item.availability() == null ? null : item.availability().availableFrom();
-                    if (availableFrom == null) {
-                        log.warn("API item id={} has no availableFrom; skipping.", item.id());
-                        skipped++;
-                        continue;
-                    }
-
-                    HouseKey key = HouseKey.of(item.id(), availableFrom);
-                    House existing = existingByKey.get(key);
-                    activeByKey.remove(key);
-                    House house = existing != null ? existing : new House();
-                    boolean isNew = existing == null;
-
-                    house.setId(item.id());
-                    house.setLocalId(item.localId());
-                        if (!Objects.equals(house.getDescription(), item.description())) {
-                        // A changed text needs a fresh translation on the next detail refresh.
-                        house.setDescriptionEn(null);
-                    }
-                    house.setDescription(item.description());
-                    house.setAvailableFrom(availableFrom);
-                    // Revive an ended row only while its stored deadline is still open.
-                    // The API keeps returning listings long past their deadline; reviving
-                    // them made the sweep re-end them with a fresh end_date every day,
-                    // destroying the historical end date (confirmed in prod: 1438 rows
-                    // had drifted). New rows and rows without a fetched deadline are
-                    // unaffected (deadline == null). Rows Momentum already declared gone
-                    // stay ended: the list keeps showing ads it no longer serves.
-                    Date deadline = house.getApplicationDeadline();
-                    boolean goneUpstream = house.getUnavailableAt() != null;
-                    if (!goneUpstream && (deadline == null || deadline.after(now))) {
-                        house.setEndDate(null);
-                    }
-                    house.setType(item.type());
-                    house.setDisplayName(item.displayName());
-                    house.setQueueType(item.queueType());
-                    house.setRentalObjectType(item.rentalObjectType());
-                    if (house.getImageUrl() == null
-                            && item.thumbnail() != null
-                            && item.thumbnail().exists()
-                            && item.thumbnail().version() != null
-                            && item.thumbnail().version().startsWith("f-")) {
-                        house.setImageUrl(
-                            appConfig.getVbUrl() + "/" + item.id() + "/images/"
-                                + item.thumbnail().version().substring(2)
-                        );
-                    }
-
-                    if (item.location() != null && item.location().area() != null) {
-                        house.setAreaName(item.location().area().displayName());
-                    }
-                    if (isNew && item.location() != null && item.location().area() != null) {
-                        house.setAddress(item.location().area().displayName());
-                    }
-                    if (item.pricing() != null) {
-                        house.setRent(item.pricing().price());
-                    }
-                    if (item.size() != null) {
-                        house.setArea(item.size().area());
-                        house.setRooms(parseRooms(item.size().shortRoomsDisplayName()));
-                    }
-
-                    toSave.add(house);
-                    if (isNew) inserted++;
-                    else updated++;
-                }
-
-                houseRepository.saveAll(toSave);
-
-                Set<String> uniqueTypes = apiItems.stream()
-                    .map(HouseListItem::type)
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.toSet());
-                syncTypeMetadata(uniqueTypes);
-
-                // Whatever remained in activeByKey is no longer in the API response → ended.
-                List<House> toEnd = new ArrayList<>(activeByKey.values());
-                for (House h : toEnd) {
-                    h.setEndDate(now);
-                }
-                if (!toEnd.isEmpty()) {
-                    houseRepository.saveAll(toEnd);
-                }
-                endedMissing = toEnd.size();
-            } else {
-                log.warn("Received empty or null list response from API. Skipping reconcile but still running deadline sweep.");
-            }
-
-            // Always run the deadline sweep — it's independent of API health and
-            // a hiccup shouldn't leave past-deadline rows lingering as active.
-            int pastDeadline = houseRepository.markPastDeadlineEnded(today, now);
-
-            log.info("House list sync complete. Inserted: {}, updated: {}, ended-missing: {}, ended-past-deadline: {}, skipped: {}",
-                inserted, updated, endedMissing, pastDeadline, skipped);
-
+            apiItems = vaxjobostaderClient.getAllPropertiesList();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
         } catch (Exception e) {
-            log.error("Error during house list synchronization", e);
+            log.warn("List snapshot failed, statuses unchanged: {}", e.getMessage());
+            return;
         }
+        if (!isTrustworthy(apiItems)) return;
+
+        Instant now = Instant.now();
+        Date nowDate = Date.from(now);
+
+        Set<String> apiIds = apiItems.stream().map(HouseListItem::id).collect(Collectors.toSet());
+        Map<HouseKey, House> byKey = new HashMap<>();
+        for (House h : houseRepository.findAllByExternalIds(apiIds)) {
+            byKey.put(HouseKey.of(h.getId(), h.getAvailableFrom()), h);
+        }
+
+        Set<House> inSnapshot = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<String> unkeyedIds = new HashSet<>();
+        List<House> toSave = new ArrayList<>(apiItems.size());
+        int inserted = 0;
+        int reopened = 0;
+        int ended = 0;
+
+        for (HouseListItem item : apiItems) {
+            Date availableFrom = item.availability() == null ? null : item.availability().availableFrom();
+            if (availableFrom == null) {
+                // Cannot be keyed; also keep its id's other rows as they are.
+                log.warn("API item id={} has no availableFrom; skipping.", item.id());
+                unkeyedIds.add(item.id());
+                continue;
+            }
+            HouseKey key = HouseKey.of(item.id(), availableFrom);
+            House house = byKey.get(key);
+            boolean isNew = house == null;
+            if (isNew) {
+                house = new House();
+                inserted++;
+            }
+            boolean descriptionChanged = applyListItem(house, item, availableFrom, isNew);
+            if (isNew || !house.isListed() || descriptionChanged) {
+                house.setDetailDueAt(null); // fetch now: new, back on the list, or edited
+            }
+            house.setListed(true);
+            if (applyStatus(house, nowDate)) reopened++;
+            inSnapshot.add(house);
+            toSave.add(house);
+        }
+
+        for (House h : houseRepository.findAllByListedTrue()) {
+            if (inSnapshot.contains(h) || unkeyedIds.contains(h.getId())) continue;
+            h.setListed(false);
+            if (applyStatus(h, nowDate)) ended++;
+            toSave.add(h);
+        }
+        houseRepository.saveAll(toSave);
+
+        lastSnapshotSize = apiItems.size();
+        lastCompleteSnapshotAt = now;
+        refreshTypeMetadataIfDue(apiItems, now);
+        log.info("List snapshot: {} listed, {} new, {} reopened, {} ended.",
+            apiItems.size(), inserted, reopened, ended);
+    }
+
+    private boolean isTrustworthy(List<HouseListItem> items) {
+        if (items.isEmpty()) {
+            log.warn("List snapshot is empty; treating it as an outage, statuses unchanged.");
+            return false;
+        }
+        long distinctIds = items.stream().map(HouseListItem::id).filter(Objects::nonNull).distinct().count();
+        if (distinctIds != items.size()) {
+            log.warn("List snapshot has duplicate or missing ids ({} distinct of {}); statuses unchanged.",
+                distinctIds, items.size());
+            return false;
+        }
+        if (lastSnapshotSize == null) {
+            // After a restart, compare with what the database last trusted.
+            lastSnapshotSize = (int) houseRepository.countByListedTrue();
+        }
+        boolean shrank = lastSnapshotSize > 0 && items.size() < lastSnapshotSize * (1 - MAX_UNCONFIRMED_SHRINK);
+        if (shrank && !shrinkSeenOnce) {
+            shrinkSeenOnce = true;
+            log.warn("List snapshot shrank from {} to {}; waiting for the next one to confirm.",
+                lastSnapshotSize, items.size());
+            return false;
+        }
+        shrinkSeenOnce = false;
+        return true;
+    }
+
+    /**
+     * The only writer of end_date. Open = in the latest complete snapshot and
+     * not reported NotAvailable. Returns true when the status changed.
+     */
+    static boolean applyStatus(House house, Date now) {
+        boolean open = house.isListed() && house.getUnavailableAt() == null;
+        if (open == (house.getEndDate() == null)) return false;
+        house.setEndDate(open ? null : now);
+        return true;
+    }
+
+    /** Copies list fields; returns true when the description changed (detail and translation are stale). */
+    private boolean applyListItem(House house, HouseListItem item, Date availableFrom, boolean isNew) {
+        boolean descriptionChanged = !isNew && !Objects.equals(house.getDescription(), item.description());
+        if (descriptionChanged) house.setDescriptionEn(null);
+
+        house.setId(item.id());
+        house.setLocalId(item.localId());
+        house.setDescription(item.description());
+        house.setAvailableFrom(availableFrom);
+        house.setType(item.type());
+        house.setDisplayName(item.displayName());
+        house.setQueueType(item.queueType());
+        house.setRentalObjectType(item.rentalObjectType());
+        if (house.getImageUrl() == null
+                && item.thumbnail() != null
+                && item.thumbnail().exists()
+                && item.thumbnail().version() != null
+                && item.thumbnail().version().startsWith("f-")) {
+            house.setImageUrl(appConfig.getVbUrl() + "/" + item.id() + "/images/"
+                + item.thumbnail().version().substring(2));
+        }
+        if (item.location() != null && item.location().area() != null) {
+            house.setAreaName(item.location().area().displayName());
+            if (isNew) house.setAddress(item.location().area().displayName());
+        }
+        // The list omits price for parking; never wipe the detail price with null.
+        if (item.pricing() != null && item.pricing().price() != null) {
+            house.setRent(item.pricing().price());
+        }
+        if (item.size() != null) {
+            house.setArea(item.size().area());
+            house.setRooms(parseRooms(item.size().shortRoomsDisplayName()));
+        }
+        return descriptionChanged;
+    }
+
+    private void refreshTypeMetadataIfDue(List<HouseListItem> items, Instant now) {
+        if (lastTypeMetadataSync != null && lastTypeMetadataSync.isAfter(now.minus(TYPE_METADATA_INTERVAL))) return;
+        lastTypeMetadataSync = now;
+        syncTypeMetadata(items.stream().map(HouseListItem::type).filter(Objects::nonNull).collect(Collectors.toSet()));
+    }
+
+    public Instant lastCompleteSnapshotAt() {
+        return lastCompleteSnapshotAt;
+    }
+
+    public Instant lastDetailTickAt() {
+        return lastDetailTickAt;
     }
 
     @PostConstruct
@@ -240,86 +277,84 @@ public class HouseSyncService {
     }
 
     /**
-     * Picks the single oldest stale active house, refreshes its detail, and
-     * re-schedules itself with a delay derived from active-house count and
-     * the refresh window. Cadence is therefore a consequence of workload.
+     * Fetches at most one due detail, then reschedules itself: the minimum gap
+     * after a fetch (a backlog drains one request at a time, never as a burst),
+     * the idle delay when nothing is due (a DB poll, no upstream call).
      */
     void runDetailTick() {
+        boolean fetched = false;
+        pickedForDetail = null;
         try {
-            self.syncOneHouseDetail();
+            fetched = self.syncOneHouseDetail();
+            lastDetailTickAt = Instant.now(); // heartbeat only on success: repeated failures alert
         } catch (Exception e) {
-            log.error("Unexpected error in detail tick", e);
+            log.error("Detail tick failed for row {}", pickedForDetail, e);
+            // The tick rolled back, so the row is still the most overdue: push it
+            // back, or it would be picked first forever and starve the queue.
+            if (pickedForDetail != null) {
+                fetched = true;
+                try {
+                    houseRepository.deferDetail(pickedForDetail, Instant.now().plus(TRANSIENT_RETRY));
+                } catch (Exception deferFailed) {
+                    log.error("Could not defer row {}", pickedForDetail, deferFailed);
+                }
+            }
         } finally {
-            scheduleNextDetailRun(computeNextDelay());
+            scheduleNextDetailRun(Duration.ofSeconds(fetched
+                ? appConfig.getDetailFetchMinDelaySeconds()
+                : appConfig.getDetailFetchIdleDelaySeconds()));
         }
     }
 
+    /** Refreshes the most overdue listed row, if any; returns whether a request was made. */
     @Transactional
-    public void syncOneHouseDetail() {
-        // End expired listings first, so they are never picked below. Momentum
-        // stops serving an ad once its deadline passes, and waiting for the
-        // daily list sweep would mean a day of pointless failing requests.
-        houseRepository.markPastDeadlineEnded(LocalDate.now(), new Date());
+    public boolean syncOneHouseDetail() {
+        Instant now = Instant.now();
+        List<House> due = houseRepository.findDueForDetail(now, PageRequest.of(0, 1));
+        if (due.isEmpty()) return false;
 
-        Instant cutoff = Instant.now().minus(appConfig.getDetailRefreshIntervalHours(), ChronoUnit.HOURS);
-        List<House> batch = houseRepository.findHousesNeedingDetailRefresh(
-            cutoff, PageRequest.of(0, 1)
-        );
-        if (batch.isEmpty()) {
-            log.debug("No houses needing detail refresh.");
-            return;
-        }
-
-        House house = batch.get(0);
-        Instant fetchedAt = Instant.now();
+        House house = due.get(0);
+        pickedForDetail = house.getInternalId();
         try {
             HouseDetail detail = vaxjobostaderClient.getPropertyDetail(house.getId());
-            if (detail == null) {
-                log.warn("Null detail response for house {}.", house.getId());
-            } else {
-                applyDetailToHouse(house, detail);
-                translateDescriptionIfNeeded(house);
-            }
+            applyDetailToHouse(house, detail);
+            translateDescriptionIfNeeded(house);
+            house.setUnavailableAt(null);
+            house.setLastDetailFetchedAt(now);
+            house.setDetailDueAt(nextDetailDue(house.getApplicationDeadline(), now));
         } catch (ListingUnavailableException e) {
-            // Permanent: the ad was withdrawn upstream. End it now rather than
-            // retrying every cycle until the list sync notices it is gone.
-            house.setEndDate(Date.from(fetchedAt));
-            house.setUnavailableAt(fetchedAt);
-            log.info("Ending house {}: {}", house.getId(), e.getMessage());
+            if (house.getUnavailableAt() == null) house.setUnavailableAt(now);
+            house.setDetailDueAt(now.plus(UNAVAILABLE_RECHECK));
+            log.info("Listing {} unavailable upstream: {}", house.getId(), e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            house.setDetailDueAt(now.plus(TRANSIENT_RETRY));
         } catch (Exception e) {
-            // Transient and self-healing: the finally block advances the
-            // timestamp, so this house simply retries next cycle. Not an ERROR.
-            log.warn("Detail fetch failed for house {}, will retry next cycle: {}",
-                house.getId(), e.getMessage());
-        } finally {
-            // Always advance the timestamp so a single problematic house cannot
-            // block the queue by being picked first repeatedly.
-            house.setLastDetailFetchedAt(fetchedAt);
-            houseRepository.save(house);
+            house.setDetailDueAt(now.plus(TRANSIENT_RETRY));
+            log.warn("Detail fetch failed for {}, retrying in {} min: {}",
+                house.getId(), TRANSIENT_RETRY.toMinutes(), e.getMessage());
         }
+        applyStatus(house, Date.from(now));
+        houseRepository.save(house);
+        return true;
     }
 
-    Duration computeNextDelay() {
-        long active = houseRepository.countByEndDateIsNull();
-        int min = appConfig.getDetailFetchMinDelaySeconds();
-        int max = appConfig.getDetailFetchMaxDelaySeconds();
-        int idle = appConfig.getDetailFetchIdleDelaySeconds();
-
-        if (active <= 0) {
-            return Duration.ofSeconds(idle);
-        }
-
-        long windowSeconds = appConfig.getDetailRefreshIntervalHours() * 3600L;
-        long perHouse = Math.max(1L, windowSeconds / active);
-        long clamped = Math.min(max, Math.max(min, perHouse));
-        return Duration.ofSeconds(clamped);
+    /**
+     * Next detail fetch: just after the deadline (when Momentum renews or
+     * withdraws the ad), but never later than the max age, which keeps
+     * applicant counts and the queue cut-off fresh. A far-future deadline
+     * (Momentum uses year 9999 for "none") falls back to the max age.
+     */
+    Instant nextDetailDue(Date deadline, Instant now) {
+        Instant maxAge = now.plus(Duration.ofHours(appConfig.getDetailMaxAgeHours()));
+        if (deadline == null) return maxAge;
+        Instant afterDeadline = Instant.ofEpochMilli(deadline.getTime()).plus(DEADLINE_GRACE);
+        if (!afterDeadline.isAfter(now)) return now.plus(STALE_DEADLINE_RECHECK);
+        return afterDeadline.isBefore(maxAge) ? afterDeadline : maxAge;
     }
 
     private void scheduleNextDetailRun(Duration delay) {
-        ScheduledFuture<?> scheduled = taskScheduler.schedule(
-            this::runDetailTick,
-            Instant.now().plus(delay)
-        );
+        ScheduledFuture<?> scheduled = taskScheduler.schedule(this::runDetailTick, Instant.now().plus(delay));
         ScheduledFuture<?> previous = nextDetailRun.getAndSet(scheduled);
         if (previous != null) previous.cancel(false);
     }

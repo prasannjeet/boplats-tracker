@@ -53,7 +53,8 @@ export const defaultFilters: Filters = {
   queueMax: null,
   includeUnknownQueue: true,
   deadline: 'all',
-  hidePassed: true,
+  // Off by default: Momentum's list decides what is open, and deadlines get extended.
+  hidePassed: false,
   hasFloorplan: false,
   minImages: null,
   hasDescription: false,
@@ -308,7 +309,7 @@ export function useFilters() {
     if (f.queueMin != null || f.queueMax != null) n++;
     if (!f.includeUnknownQueue) n++;
     if (f.deadline !== defaultFilters.deadline) n++;
-    if (!f.hidePassed) n++;
+    if (f.hidePassed) n++;
     if (f.hasFloorplan) n++;
     if (f.minImages != null) n++;
     if (f.hasDescription) n++;

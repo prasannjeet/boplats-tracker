@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Open = in the latest list snapshot and not NotAvailable. The first snapshot after
+         deploy recomputes every row, so this seed only matters until then. -->
+    <changeSet id="house-add-listed" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><columnExists tableName="house" columnName="listed"/></not>
+        </preConditions>
+        <addColumn tableName="house">
+            <column name="listed" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <sql>UPDATE house SET listed = (end_date IS NULL)</sql>
+    </changeSet>
+
+    <changeSet id="house-add-detail-due-at" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><columnExists tableName="house" columnName="detail_due_at"/></not>
+        </preConditions>
+        <addColumn tableName="house">
+            <column name="detail_due_at" type="TIMESTAMP"/>
+        </addColumn>
+    </changeSet>
+
+    <changeSet id="house-index-listed-detail-due" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><indexExists tableName="house" indexName="idx_house_listed_detail_due"/></not>
+        </preConditions>
+        <createIndex tableName="house" indexName="idx_house_listed_detail_due">
+            <column name="listed"/>
+            <column name="detail_due_at"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
