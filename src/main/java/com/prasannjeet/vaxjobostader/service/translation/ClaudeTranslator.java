@@ -19,7 +19,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
- * Translates one Swedish listing description to English with Claude.
+ * Translates Swedish text from Vidingehem to English with Claude: listing
+ * descriptions, and the short labels the site shows (types, features, floors).
  * Disabled (returns empty) when no API key is configured.
  */
 @Component
@@ -30,6 +31,16 @@ public class ClaudeTranslator {
         You translate Swedish rental-housing listing descriptions into natural, clear English.
         Reply with the English translation only, with no preamble or notes.
         Keep paragraph breaks, numbers, prices, dates, street names, place names and other proper nouns as written.""";
+
+    private static final String LABEL_PROMPT = """
+        You translate short Swedish texts from a Swedish rental-housing website into concise, natural English for its UI:
+        property categories and their descriptions, parking types, floors and apartment features.
+        Reply with the English text only, with no quotes, preamble or notes. Keep the same length and style
+        (a label stays a short label). Keep place names, street names and other proper nouns as written.
+        Glossary: BV = bottenvåning (ground floor); sut = suterrängvåning (lower ground floor);
+        mån. = months; motorvärmaruttag / mv-uttag = engine heater socket; P-plats = parking space;
+        Fordonsplats = vehicle space; Poängfritt = no queue points needed; i mån av tillgång = subject to availability;
+        Presumtionshyra = presumptive rent (new-build rent).""";
 
     private final AnthropicClient client;
     private final String model;
@@ -49,14 +60,23 @@ public class ClaudeTranslator {
         return model;
     }
 
-    /** Empty on any failure; the caller retries on a later detail refresh. */
+    /** A listing description. Empty on any failure; the caller retries on a later detail refresh. */
     public Optional<String> translate(String swedish) {
+        return complete(SYSTEM_PROMPT, swedish, 8000L);
+    }
+
+    /** A short UI label or category text. Empty on any failure; retried on the next label run. */
+    public Optional<String> translateLabel(String swedish) {
+        return complete(LABEL_PROMPT, swedish, 1000L);
+    }
+
+    private Optional<String> complete(String system, String swedish, long maxTokens) {
         if (client == null || swedish == null || swedish.isBlank()) return Optional.empty();
 
         MessageCreateParams params = MessageCreateParams.builder()
             .model(model)
-            .maxTokens(8000L)
-            .system(SYSTEM_PROMPT)
+            .maxTokens(maxTokens)
+            .system(system)
             .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.LOW).build())
             .addUserMessage(swedish)
             .build();

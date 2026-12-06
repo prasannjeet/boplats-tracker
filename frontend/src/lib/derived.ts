@@ -1,3 +1,4 @@
+import { en } from '@/lib/labels';
 import type { House } from '@/types/house';
 import type { ObjectType } from '@/types/objectType';
 
@@ -35,7 +36,7 @@ export function locationLabel(house: House): string {
   const parts: string[] = [];
   if (house.city) parts.push(titleish(house.city));
   if (house.areaName && !parts.includes(titleish(house.areaName))) parts.push(titleish(house.areaName));
-  if (house.floorDisplayName) parts.push(house.floorDisplayName);
+  if (house.floorDisplayName) parts.push(en(house.floorDisplayName));
   return parts.join(' · ');
 }
 
@@ -103,10 +104,11 @@ export function competitionDisplay(house: Pick<House, 'queuePoints' | 'nrApplica
   return null;
 }
 
-export function parseAmenities(includedJson: string | null | undefined): string[] {
+// The API sends included features as a JSON array; a string is still accepted.
+export function parseAmenities(includedJson: unknown): string[] {
   if (!includedJson) return [];
   try {
-    const parsed = JSON.parse(includedJson);
+    const parsed = typeof includedJson === 'string' ? JSON.parse(includedJson) : includedJson;
     if (!Array.isArray(parsed)) return [];
     return parsed
       .map((item: unknown) => {

@@ -1,5 +1,6 @@
 <!-- frontend/src/components/TypeSelectorRow.vue -->
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed, onMounted } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useObjectTypes } from '@/composables/useObjectTypes';
@@ -41,14 +42,14 @@ function selectAll() {
         @click="toggleType(ot.typeId)"
       >
         <span class="type-icon" aria-hidden="true">{{ typeIcon(ot.typeId) }}</span>
-        {{ ot.displayName ?? ot.typeId }}
+        {{ en(ot.displayName) ?? ot.typeId }}
         <span v-if="housesLoaded" class="type-count">{{ countByType.get(ot.typeId) ?? 0 }}</span>
       </button>
       <RouterLink
         :to="`/types/${ot.typeId}`"
         class="type-info-link"
-        :title="`About ${ot.displayName ?? ot.typeId}`"
-        :aria-label="`About ${ot.displayName ?? ot.typeId}`"
+        :title="`About ${en(ot.displayName) ?? ot.typeId}`"
+        :aria-label="`About ${en(ot.displayName) ?? ot.typeId}`"
       >ℹ</RouterLink>
     </span>
   </div>

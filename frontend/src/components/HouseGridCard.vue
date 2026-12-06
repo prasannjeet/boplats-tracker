@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { House } from '@/types/house';
@@ -22,7 +23,7 @@ const images = computed(() => {
 const typeLabel = computed(() => {
   const t = props.house.type ?? '';
   if (t.toLowerCase() === 'residential' || t === '') return null;
-  return props.house.rentalObjectType ?? t;
+  return en(props.house.rentalObjectType) ?? t;
 });
 const days = computed(() => daysUntil(props.house.applicationDeadline));
 const countdownClass = computed(() => {

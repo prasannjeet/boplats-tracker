@@ -1,5 +1,6 @@
 <!-- frontend/src/components/TypeMetaHeader.vue -->
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed } from 'vue';
 import type { ObjectType } from '@/types/objectType';
 import { typeIcon, typePriceRange, typeSizeRange } from '@/lib/derived';
@@ -16,8 +17,8 @@ const sizeRange = computed(() => typeSizeRange(props.objectType));
     <div class="type-icon" aria-hidden="true">{{ typeIcon(objectType.typeId) }}</div>
     <div class="type-body">
       <span class="kicker">Property type</span>
-      <h1 class="display type-title">{{ objectType.displayName ?? objectType.typeId }}<span class="dot"></span></h1>
-      <p v-if="objectType.description" class="type-desc">{{ objectType.description }}</p>
+      <h1 class="display type-title">{{ en(objectType.displayName) ?? objectType.typeId }}<span class="dot"></span></h1>
+      <p v-if="objectType.description" class="type-desc">{{ en(objectType.description) }}</p>
       <dl class="type-facts">
         <div class="fact-row">
           <dt>Active listings</dt>

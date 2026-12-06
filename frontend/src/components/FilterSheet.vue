@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed, watch, onBeforeUnmount, onMounted } from 'vue';
 import { defaultFilters, useFilters, type DeadlinePreset, type SortKey } from '@/composables/useFilters';
 import { useHouses } from '@/composables/useHouses';
@@ -101,7 +102,7 @@ onBeforeUnmount(() => {
               :class="['pill', { active: filters.types.length > 0 && filters.types.includes(ot.typeId) }]"
               @click="update({ types: filters.types.includes(ot.typeId) ? filters.types.filter(t => t !== ot.typeId) : [...filters.types, ot.typeId] })"
             >
-              {{ ot.displayName ?? ot.typeId }}
+              {{ en(ot.displayName) ?? ot.typeId }}
             </button>
           </div>
         </section>

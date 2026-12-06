@@ -1,5 +1,6 @@
 <!-- frontend/src/components/ObjectTypeCard.vue -->
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import type { ObjectType } from '@/types/objectType';
@@ -19,7 +20,7 @@ const detailLink = computed(() => `/types/${props.objectType.typeId}`);
   <div class="ot-card">
     <div class="ot-icon" aria-hidden="true">{{ typeIcon(objectType.typeId) }}</div>
     <div class="ot-body">
-      <h3 class="ot-name">{{ objectType.displayName ?? objectType.typeId }}</h3>
+      <h3 class="ot-name">{{ en(objectType.displayName) ?? objectType.typeId }}</h3>
       <p class="ot-count">{{ formatListingCount(activeCount) }}</p>
       <p v-if="priceRange" class="ot-meta">{{ priceRange }}</p>
       <p v-if="sizeRange" class="ot-meta">{{ sizeRange }}</p>

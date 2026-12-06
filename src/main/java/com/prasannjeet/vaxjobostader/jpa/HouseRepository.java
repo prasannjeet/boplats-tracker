@@ -20,6 +20,15 @@ public interface HouseRepository extends JpaRepository<House, Long> {
 
     long countByListedTrue();
 
+    @Query("SELECT DISTINCT h.rentalObjectType FROM House h WHERE h.rentalObjectType IS NOT NULL")
+    List<String> findDistinctRentalObjectTypes();
+
+    @Query("SELECT DISTINCT h.floorDisplayName FROM House h WHERE h.floorDisplayName IS NOT NULL")
+    List<String> findDistinctFloorDisplayNames();
+
+    @Query("SELECT DISTINCT h.includedJson FROM House h WHERE h.includedJson IS NOT NULL")
+    List<String> findDistinctIncludedJson();
+
     /** Pushes one row's next detail fetch back, outside the failed tick's transaction. */
     @Modifying
     @Transactional

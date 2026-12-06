@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useHouses } from '@/composables/useHouses';
 import { useFilters, filterHouses, sortHouses, type ViewMode } from '@/composables/useFilters';
@@ -59,7 +60,7 @@ const summaryParts = computed(() => {
   const f = filters.value;
   // The type filter is always stated: the default view is narrowed to one type,
   // so "all listings" would be untrue whenever a type is selected.
-  const typeNames = f.types.map((t) => objectTypes.value.find((ot) => ot.typeId === t)?.displayName ?? t);
+  const typeNames = f.types.map((t) => en(objectTypes.value.find((ot) => ot.typeId === t)?.displayName ?? null) ?? t);
   const parts: string[] = [typeNames.length ? typeNames.join(', ') : 'all types'];
   if (f.cities.length) parts.push(f.cities.join(', '));
   if (f.rooms.length) parts.push(`${f.rooms.join(', ')} rooms`);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { en } from '@/lib/labels';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useHouses } from '@/composables/useHouses';
@@ -110,7 +111,7 @@ const headline = computed(() => (house.value ? shortHeadline(house.value) : ''))
 const typeName = computed(() => {
   const h = house.value;
   if (!h) return '';
-  return h.rentalObjectType ?? objectTypes.value.find((ot) => ot.typeId === h.type)?.displayName ?? h.type ?? 'Residential';
+  return en(h.rentalObjectType) ?? en(objectTypes.value.find((ot) => ot.typeId === h.type)?.displayName) ?? h.type ?? 'Residential';
 });
 
 // English machine translation by default; the Swedish original on request.
@@ -162,7 +163,7 @@ const nearby = computed(() => {
     .slice(0, 4);
 });
 
-const amenities = computed(() => parseAmenities(house.value?.includedJson));
+const amenities = computed(() => parseAmenities(house.value?.includedJson).map((a) => en(a)));
 const nrApplications = computed(() => house.value?.nrApplications ?? null);
 
 const lastFetched = computed(() => formatRelative(house.value?.lastDetailFetchedAt));
@@ -171,7 +172,7 @@ const isEnded = computed(() => house.value?.endDate != null);
 
 const breadcrumb = computed(() => {
   if (!house.value) return '';
-  const parts = [house.value.city, house.value.areaName, house.value.floorDisplayName].filter(Boolean).join(' / ');
+  const parts = [house.value.city, house.value.areaName, en(house.value.floorDisplayName)].filter(Boolean).join(' / ');
   return parts || locationLabel(house.value);
 });
 
@@ -357,7 +358,7 @@ function goBack() {
         <div class="fact"><b>{{ formatArea(house.area) }}</b><span>living area</span></div>
         <div class="fact"><b>{{ formatRooms(house.rooms) }}</b><span>layout</span></div>
         <div class="fact"><b>{{ formatCostPerM2(house.rent, house.area) }}</b><span>per m²</span></div>
-        <div class="fact"><b>{{ house.floorDisplayName ?? '–' }}</b><span>floor</span></div>
+        <div class="fact"><b>{{ en(house.floorDisplayName) ?? '–' }}</b><span>floor</span></div>
         <div class="fact"><b>{{ house.areaName ?? '–' }}</b><span>area name</span></div>
         <div v-if="hasFloorplan(house)" class="fact"><b>Yes</b><span>floor plan</span></div>
         <div class="fact"><b>{{ photos.length }}</b><span>images</span></div>

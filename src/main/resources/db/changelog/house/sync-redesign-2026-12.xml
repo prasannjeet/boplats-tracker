@@ -37,4 +37,24 @@
             <column name="detail_due_at"/>
         </createIndex>
     </changeSet>
+
+    <!-- English for Momentum's UI labels (types, features, floors), filled by LabelTranslationService. -->
+    <changeSet id="label-translation-create-table" author="prasannjeet">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="label_translation"/></not>
+        </preConditions>
+        <createTable tableName="label_translation">
+            <column name="source_sha256" type="CHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="source" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="english" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="model" type="VARCHAR(100)"/>
+            <column name="translated_at" type="TIMESTAMP"/>
+        </createTable>
+    </changeSet>
 </databaseChangeLog>

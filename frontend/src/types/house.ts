@@ -46,7 +46,8 @@ export interface House {
   queueType: string | null;
   rentalObjectType: string | null;
   nrApplications: number | null;
-  includedJson: string | null;
+  // Sent as a JSON array of { displayName } by the API.
+  includedJson: Array<{ displayName?: string }> | string | null;
   lastDetailFetchedAt: string | null;
 
   floorDisplayName: string | null;

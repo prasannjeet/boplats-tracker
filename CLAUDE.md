@@ -30,6 +30,10 @@ The detail price (`pricing.price`) overrides the list price, because the list om
 
 Descriptions arrive in Swedish. After a successful detail fetch, `DescriptionTranslationService` fills `house.description_en` via Claude (`ClaudeTranslator`, official `anthropic-java` SDK). Translations are cached by SHA-256 of the source text in `description_translation`, so each distinct text is translated once; a changed description clears `description_en` and is retranslated on the next refresh.
 
+### Label translation
+
+Vidingehem's labels (type names and descriptions, parking types, floors, apartment features) are Swedish. `LabelTranslationService` runs hourly, collects every distinct label in the database, and translates new ones once with `ClaudeTranslator.translateLabel` into `label_translation` (keyed by SHA-256 of the exact source text). The database keeps the Swedish; the SPA loads `GET /api/labels` (Swedish → English) once and shows English through `en()` in `frontend/src/lib/labels.ts`. Place names, addresses and file names are not translated.
+
 ### Alerts and health
 
 `SyncStallMonitor` runs every 10 minutes on its own scheduler thread and sends one Telegram message per stall when the last complete list snapshot, or the last detail-worker tick, is older than `SYNC_STALL_ALERT_MINUTES`. Coolify's healthcheck probes `/actuator/health` on port 8080.

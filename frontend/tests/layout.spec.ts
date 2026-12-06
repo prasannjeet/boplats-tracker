@@ -30,7 +30,7 @@ function house(internalId: number, overrides: Record<string, unknown> = {}) {
     queueType: 'Bostadskö',
     rentalObjectType: null,
     nrApplications: 314,
-    includedJson: JSON.stringify(['Värme', 'Vatten', `Bredband ${LONG_WORD}`]),
+    includedJson: [{ displayName: 'Värme' }, { displayName: 'Vatten' }, { displayName: `Bredband ${LONG_WORD}` }],
     lastDetailFetchedAt: isoDays(-1),
     floorDisplayName: '3',
     areaName: `Centrum ${LONG_WORD}`,
