@@ -45,6 +45,20 @@ class HouseRepositoryTest {
         assertThat(due).extracting(House::getId).containsExactly(never.getId(), overdue.getId());
     }
 
+    @Test
+    void findDueForDetail_amongNeverFetched_oldestStoredDeadlineFirst() {
+        House recent = listed("recent", null);
+        recent.setApplicationDeadline(daysFromToday(-1));
+        House stale = listed("stale", null);
+        stale.setApplicationDeadline(daysFromToday(-200));
+        House none = listed("none", null);
+        repository.saveAll(List.of(recent, stale, none));
+
+        List<House> due = repository.findDueForDetail(Instant.now(), PageRequest.of(0, 10));
+
+        assertThat(due).extracting(House::getId).containsExactly("stale", "recent", "none");
+    }
+
     private House listed(String id, Instant dueAt) {
         House h = save(id, null, null);
         h.setListed(true);

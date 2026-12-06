@@ -164,7 +164,7 @@ const moreCriteria = computed(() => allCriteria.value.length - shownCriteria.val
 }
 
 .deadline.passed {
-  color: var(--muted);
+  color: var(--ink);
 }
 
 .body {

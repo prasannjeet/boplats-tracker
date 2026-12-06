@@ -262,7 +262,13 @@ textarea {
   font-weight: 600;
 }
 
+/* Listed but past the stored deadline: still open, new date pending. */
 .deadline-passed {
+  color: var(--ink);
+}
+
+/* No longer listed by Vidingehem. */
+.deadline-closed {
   color: var(--muted);
   text-decoration: line-through;
 }

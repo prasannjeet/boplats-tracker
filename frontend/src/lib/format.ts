@@ -57,11 +57,13 @@ function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-export function formatCountdown(iso: string | null | undefined, ref: Date = new Date()): string {
+// `ended` is true only for a listing Vidingehem no longer lists. A listed ad
+// past its stored deadline is still open: Vidingehem extends the deadline and
+// the new date arrives with the next detail refresh.
+export function formatCountdown(iso: string | null | undefined, ref: Date = new Date(), ended = false): string {
   const d = daysUntil(iso, ref);
   if (d == null) return '–';
-  // Still listed by Vidingehem, so still open: the deadline is about to be renewed.
-  if (d < 0) return 'Deadline passed';
+  if (d < 0) return ended ? 'Closed' : 'Still open';
   if (d === 0) return 'Today';
   if (d === 1) return '1 day left';
   return `${d} days left`;

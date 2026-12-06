@@ -51,12 +51,16 @@ public interface HouseRepository extends JpaRepository<House, Long> {
         Double minRent, Double maxRent, Double minArea, Double maxArea, Integer minRooms, Integer maxRooms
     );
 
-    /** Listed rows whose detail is due (null due = now), most overdue first. */
+    /**
+     * Listed rows whose detail is due (null due = now), most overdue first;
+     * among equally due rows, the oldest stored deadline first, since those
+     * show a stale date until refreshed.
+     */
     @Query("""
         SELECT h FROM House h
         WHERE h.listed = true
         AND (h.detailDueAt IS NULL OR h.detailDueAt <= :now)
-        ORDER BY h.detailDueAt ASC NULLS FIRST
+        ORDER BY h.detailDueAt ASC NULLS FIRST, h.applicationDeadline ASC NULLS LAST
         """)
     List<House> findDueForDetail(@Param("now") Instant now, Pageable pageable);
 

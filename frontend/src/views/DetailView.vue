@@ -128,7 +128,7 @@ const tier = computed(() => competitionTier(house.value?.queuePoints ?? null));
 const days = computed(() => (house.value ? daysUntil(house.value.applicationDeadline) : null));
 const countdownClass = computed(() => {
   if (days.value == null) return '';
-  if (days.value < 0) return 'deadline-passed';
+  if (days.value < 0) return house.value?.endDate ? 'deadline-closed' : 'deadline-passed';
   if (days.value <= 3) return 'deadline-soon';
   return '';
 });
@@ -332,9 +332,13 @@ function goBack() {
         <span class="round-num">I</span>
         <div>
           <strong>Application deadline</strong>
-          <p class="sub">{{ formatDeadlineTimestamp(house.applicationDeadline) }}</p>
+          <p v-if="(days ?? 0) < 0 && !house.endDate" class="sub">
+            Open for applications. Vidingehem has extended the deadline; the new date appears at the next update
+            (was {{ formatDeadlineTimestamp(house.applicationDeadline) }}).
+          </p>
+          <p v-else class="sub">{{ formatDeadlineTimestamp(house.applicationDeadline) }}</p>
         </div>
-        <span :class="['big', countdownClass]">{{ formatCountdown(house.applicationDeadline) }}</span>
+        <span :class="['big', countdownClass]">{{ formatCountdown(house.applicationDeadline, undefined, !!house.endDate) }}</span>
       </article>
 
       <article class="status-card">
